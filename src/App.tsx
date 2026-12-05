@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { LeagueScreen } from './screens/LeagueScreen';
 import { MatchScreen } from './screens/MatchScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { TeamsScreen } from './screens/TeamsScreen';
@@ -7,11 +8,12 @@ import { InstallGuide } from './components/InstallGuide';
 import { onSaveStatus } from './store/storage';
 import { useStore } from './store/useStore';
 
-type Screen = 'teams' | 'match' | 'settings';
+type Screen = 'teams' | 'match' | 'league' | 'settings';
 
 const NAV: { id: Screen; icon: string; label: string }[] = [
   { id: 'teams', icon: '🃏', label: '팀 관리' },
   { id: 'match', icon: '⚽', label: '경기' },
+  { id: 'league', icon: '🏆', label: '리그' },
   { id: 'settings', icon: '⚙️', label: 'AI 설정' },
 ];
 
@@ -72,6 +74,7 @@ export default function App() {
         <InstallGuide variant="banner" />
         {screen === 'teams' && <TeamsScreen />}
         {screen === 'match' && <MatchScreen goTeams={() => setScreen('teams')} />}
+        {screen === 'league' && <LeagueScreen goTeams={() => setScreen('teams')} />}
         {screen === 'settings' && <SettingsScreen />}
       </main>
     </div>

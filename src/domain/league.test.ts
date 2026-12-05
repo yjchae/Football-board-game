@@ -1,0 +1,305 @@
+import { describe, expect, it } from 'vitest';
+import { LALIGA_2026_CLUBS } from '../data/competitions';
+import { REAL_PLAYERS } from '../data/realPlayers';
+import { createDemoTeams } from '../store/demoTeams';
+import { useStore } from '../store/useStore';
+import {
+  champion,
+  clubTeams,
+  createRun,
+  currentRound,
+  fixtureWinner,
+  groupTables,
+  knockout,
+  leagueToReplace,
+  MAX_LEAGUES,
+  nextMyFixture,
+  recordFixture,
+  roundRobin,
+  shootout,
+  simulateRound,
+  stageName,
+  standings,
+  swissLeaguePhase,
+  thirdPlaceTable,
+  type Fixture,
+  type LeagueRun,
+} from './league';
+import { seededRng } from './localEngine';
+import type { Team } from './types';
+
+// ─────────────────────────────────────────────
+// 리그·대회 엔진: 대진 규칙, 순위 정렬, 단계 진행
+// ─────────────────────────────────────────────
+
+/** 연습용 팀을 복사해 n개의 가짜 팀 */
+function fakeTeams(n: number): Team[] {
+  const [a, b] = createDemoTeams();
+  return Array.from({ length: n }, (_, i) => ({ ...(i % 2 ? a : b), id: `t${i}`, name: `팀${String(i).padStart(2, '0')}` }));
+}
+
+const pairKey = (f: Fixture) => [f.homeId, f.awayId].sort().join('|');
+const count = (list: string[]) => list.reduce((m, id) => m.set(id, (m.get(id) ?? 0) + 1), new Map<string, number>());
+
+/** 내 팀 없이 끝까지 */
+function playAll(run: LeagueRun, rng = seededRng(7)): LeagueRun {
+  let next = run;
+  for (let guard = 0; currentRound(next) !== undefined && guard < 100; guard++) next = simulateRound(next, [], rng);
+  return next;
+}
+
+describe('리그전', () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `t${i}`);
+
+  it('단판: 20팀 190경기, 모든 쌍이 한 번, 19라운드 라운드마다 10경기', () => {
+    const fx = roundRobin(ids, 1);
+    expect(fx).toHaveLength(190);
+    expect(new Set(fx.map(pairKey)).size).toBe(190);
+    for (let r = 0; r < 19; r++) {
+      const round = fx.filter((f) => f.round === r);
+      expect(round).toHaveLength(10);
+      expect(new Set(round.flatMap((f) => [f.homeId, f.awayId])).size).toBe(20);
+    }
+  });
+
+  it('홈·원정: 380경기, 팀마다 홈 19경기', () => {
+    const fx = roundRobin(ids, 2);
+    expect(fx).toHaveLength(380);
+    expect([...count(fx.map((f) => f.homeId)).values()].every((n) => n === 19)).toBe(true);
+    expect(Math.max(...fx.map((f) => f.round))).toBe(37);
+  });
+
+  it('홀수 팀이면 라운드마다 한 팀이 쉰다', () => {
+    const fx = roundRobin(['a', 'b', 'c', 'd', 'e'], 1);
+    expect(fx).toHaveLength(10);
+    expect(new Set(fx.map(pairKey)).size).toBe(10);
+  });
+});
+
+describe('순위표', () => {
+  it('승점 → 골득실 → 다득점 → 이름 순', () => {
+    const teams = ['다', '가', '나', '라'].map((name) => ({ id: name, name }));
+    const f = (homeId: string, awayId: string, home: number, away: number): Fixture => ({ id: homeId + awayId, round: 0, stage: 'league', homeId, awayId, score: { home, away } });
+    // 가·나·다 모두 승점 3. 가 +2(득 3), 나 +2(득 2), 다 +1
+    const rows = standings(teams, [f('가', '라', 3, 1), f('나', '라', 2, 0), f('다', '라', 1, 0)]);
+    expect(rows.map((r) => r.teamId)).toEqual(['가', '나', '다', '라']);
+    expect(rows[3]).toMatchObject({ played: 3, lost: 3, gf: 1, ga: 6, gd: -5, pts: 0 });
+    // 전부 같으면 이름 순
+    expect(standings(teams, []).map((r) => r.name)).toEqual(['가', '나', '다', '라']);
+  });
+});
+
+describe('챔스 스위스식 리그 페이즈', () => {
+  it('36팀 각 8경기(홈 4·원정 4), 같은 상대 없음, 라운드마다 모두 1경기', () => {
+    const ids = Array.from({ length: 36 }, (_, i) => `t${i}`);
+    const fx = swissLeaguePhase(ids, seededRng(3));
+    expect(fx).toHaveLength(144);
+    expect(new Set(fx.map(pairKey)).size).toBe(144);
+    const home = count(fx.map((f) => f.homeId));
+    const away = count(fx.map((f) => f.awayId));
+    for (const id of ids) expect([home.get(id), away.get(id)]).toEqual([4, 4]);
+    for (let r = 0; r < 8; r++) expect(new Set(fx.filter((f) => f.round === r).flatMap((f) => [f.homeId, f.awayId])).size).toBe(36);
+  });
+
+  it('8라운드 후 상위 16팀 16강 → 8강 → 4강 → 결승 → 우승', () => {
+    let run = createRun({ kind: 'UCL', name: '챔스', teams: fakeTeams(36), myTeamIds: [], legs: 2 }, seededRng(1));
+    expect(run.legs).toBe(1);
+    expect(stageName(run)).toBe('리그 페이즈 1차전');
+    for (let r = 0; r < 8; r++) run = simulateRound(run, [], seededRng(r));
+    const top16 = standings(run.teams, run.fixtures).slice(0, 16).map((r) => r.teamId);
+    const r16 = run.fixtures.filter((f) => f.stage === 'knockout');
+    expect(r16).toHaveLength(8);
+    expect(new Set(r16.flatMap((f) => [f.homeId, f.awayId]))).toEqual(new Set(top16));
+    expect(r16[0]).toMatchObject({ homeId: top16[0], awayId: top16[15] });
+    expect(stageName(run)).toBe('16강');
+    run = playAll(run);
+    expect(run.fixtures.filter((f) => f.stage === 'knockout')).toHaveLength(15);
+    expect(champion(run)).toBe(fixtureWinner(run.fixtures.at(-1)!));
+    expect(champion(run)).toBeDefined();
+    expect(stageName(run)).toBe('종료');
+  });
+});
+
+describe('월드컵', () => {
+  it('12개 조 72경기 → 1·2위 24 + 3위 상위 8 = 32강', () => {
+    let run = createRun({ kind: 'WC', name: '월드컵', teams: fakeTeams(48), myTeamIds: [], legs: 1 });
+    expect(run.fixtures).toHaveLength(72);
+    expect(groupTables(run).map((g) => g.group)).toEqual('ABCDEFGHIJKL'.split(''));
+    expect(stageName(run)).toBe('조별 리그 1차전');
+    for (let r = 0; r < 3; r++) run = simulateRound(run, [], seededRng(r + 10));
+    const r32 = run.fixtures.filter((f) => f.stage === 'knockout');
+    expect(r32).toHaveLength(16);
+    const qualified = new Set(r32.flatMap((f) => [f.homeId, f.awayId]));
+    expect(qualified.size).toBe(32);
+    for (const g of groupTables(run)) {
+      expect(qualified.has(g.rows[0].teamId) && qualified.has(g.rows[1].teamId)).toBe(true);
+      expect(qualified.has(g.rows[3].teamId)).toBe(false);
+    }
+    expect(stageName(run)).toBe('32강');
+    // 3위 표: 조마다 한 팀, 앞 8팀이 진출 판정과 같다
+    const thirds = thirdPlaceTable(run);
+    expect(thirds).toHaveLength(12);
+    expect(thirds.map((r, i) => qualified.has(r.teamId) === i < 8)).toEqual(Array(12).fill(true));
+    run = playAll(run);
+    expect(champion(run)).toBeDefined();
+  });
+});
+
+describe('토너먼트', () => {
+  it('1 대 마지막 시드, 1·2번 시드는 반대편', () => {
+    const fx = knockout(['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'], 0);
+    expect(fx.map((f) => `${f.homeId}-${f.awayId}`)).toEqual(['s1-s8', 's4-s5', 's2-s7', 's3-s6']);
+  });
+
+  it('승부차기는 항상 승자가 나온다', () => {
+    const rng = seededRng(5);
+    for (let i = 0; i < 200; i++) {
+      const s = shootout(rng);
+      expect(s.home).not.toBe(s.away);
+    }
+  });
+
+  it('토너먼트 무승부를 기록하면 승부차기 점수가 붙고 승자가 올라간다', () => {
+    const teams = fakeTeams(36);
+    let run = createRun({ kind: 'UCL', name: '챔스', teams, myTeamIds: [], legs: 1 }, seededRng(2));
+    for (let r = 0; r < 8; r++) run = simulateRound(run, [], seededRng(r));
+    const first = run.fixtures.find((f) => f.stage === 'knockout')!;
+    run = { ...run, myTeamIds: [first.homeId] };
+    run = recordFixture(run, first.id, { home: 1, away: 1 }, teams, undefined, seededRng(9));
+    const done = run.fixtures.find((f) => f.id === first.id)!;
+    expect(done.pens).toBeDefined();
+    expect(done.pens!.home).not.toBe(done.pens!.away);
+    // 같은 라운드 다른 경기도 채워지고 8강 대진이 생겼다
+    expect(stageName(run)).toBe('8강');
+  });
+
+  it('동점 승부차기 점수가 들어오면 새로 만들어 승자가 나온다', () => {
+    const teams = fakeTeams(8);
+    const run = createRun({ kind: 'WC', name: '컵', teams, myTeamIds: [], legs: 1 });
+    const ko: LeagueRun = { ...run, myTeamIds: ['t0'], fixtures: knockout(['t0', 't1', 't2', 't3'], 0) };
+    const next = recordFixture(ko, ko.fixtures[0].id, { home: 2, away: 2 }, teams, { home: 4, away: 4 }, seededRng(3));
+    const done = next.fixtures.find((f) => f.id === ko.fixtures[0].id)!;
+    expect(done.pens!.home).not.toBe(done.pens!.away);
+    expect(fixtureWinner(done)).toBeDefined();
+    expect(stageName(next)).toBe('결승');
+  });
+
+  it('남은 경기가 없는데 다음 대진이 안 만들어진 대회도 simulateRound가 진행시킨다', () => {
+    let run = createRun({ kind: 'UCL', name: '챔스', teams: fakeTeams(36), myTeamIds: [], legs: 1 }, seededRng(2));
+    for (let r = 0; r < 8; r++) run = simulateRound(run, [], seededRng(r));
+    // 16강이 생기기 전(리그 페이즈만 끝난) 상태
+    const stuck = { ...run, fixtures: run.fixtures.filter((f) => f.stage !== 'knockout') };
+    expect(currentRound(stuck)).toBeUndefined();
+    expect(stageName(simulateRound(stuck, []))).toBe('16강');
+  });
+});
+
+describe('내 경기 진행', () => {
+  it('내 경기 기록 → 같은 라운드 나머지 자동 계산, 다음 라운드 내 경기', () => {
+    const [mine, ...rest] = fakeTeams(6);
+    let run = createRun({ kind: 'CUSTOM', name: '우리 리그', teams: [mine, ...rest], myTeamIds: [mine.id, 'nope'], legs: 2 }, seededRng(4));
+    expect(run.myTeamIds).toEqual([mine.id]);
+    expect(run.fixtures).toHaveLength(30);
+    const my = nextMyFixture(run)!;
+    expect([my.homeId, my.awayId]).toContain(mine.id);
+    // 이적으로 바뀐 내 팀(이름 변경)이 대회 복사본에 반영된다
+    const live = [{ ...mine, name: '이적 후 FC' }];
+    run = recordFixture(run, my.id, { home: 2, away: 0 }, live);
+    expect(run.fixtures.filter((f) => f.round === 0).every((f) => f.score)).toBe(true);
+    expect(run.teams.find((t) => t.id === mine.id)!.name).toBe('이적 후 FC');
+    expect(currentRound(run)).toBe(1);
+    expect(stageName(run)).toBe('리그 2라운드');
+    // 지난 라운드 경기는 다시 기록되지 않는다
+    expect(recordFixture(run, my.id, { home: 0, away: 9 }, live)).toBe(run);
+  });
+
+  it('나만의 리그는 4~20팀, 내 팀 여러 개 가능', () => {
+    expect(() => createRun({ kind: 'CUSTOM', name: 'x', teams: fakeTeams(3), myTeamIds: [], legs: 1 })).toThrow();
+    expect(() => createRun({ kind: 'CUSTOM', name: 'x', teams: fakeTeams(21), myTeamIds: [], legs: 1 })).toThrow();
+    const teams = fakeTeams(4);
+    const run = createRun({ kind: 'CUSTOM', name: 'x', teams, myTeamIds: [teams[0].id, teams[1].id], legs: 1 });
+    expect(run.myTeamIds).toHaveLength(2);
+    const ended = playAll(run);
+    expect(champion(ended)).toBe(standings(ended.teams, ended.fixtures)[0].teamId);
+  });
+});
+
+describe('대회 저장 개수', () => {
+  const at = (id: string, createdAt: string, finished: boolean): LeagueRun => ({
+    v: 1,
+    id,
+    kind: 'CUSTOM',
+    name: id,
+    createdAt,
+    myTeamIds: [],
+    teams: fakeTeams(2),
+    fixtures: [{ id: 'f', round: 0, stage: 'league', homeId: 't0', awayId: 't1', ...(finished && { score: { home: 1, away: 0 } }) }],
+    legs: 1,
+  });
+
+  it('자리가 남으면 지울 대회 없음, 가득 차면 끝난 대회 중 가장 오래된 것 → 없으면 가장 오래된 것', () => {
+    const runs = ['5', '1', '3', '2'].map((d) => at(`r${d}`, `2026-01-0${d}`, false));
+    expect(leagueToReplace(runs)).toBeUndefined();
+    const full = [...runs, at('r4', '2026-01-04', true)];
+    expect(full).toHaveLength(MAX_LEAGUES);
+    expect(leagueToReplace(full)!.id).toBe('r4');
+    expect(leagueToReplace(full.map((r) => ({ ...r, fixtures: [{ ...r.fixtures[0], score: undefined }] })))!.id).toBe('r1');
+  });
+});
+
+describe('대회 구단 데이터', () => {
+  it('라리가 2026-27: 20개 구단, 강등 3팀 없음, 승격 3팀 포함, 구단마다 16명+·GK 1명+', () => {
+    expect(LALIGA_2026_CLUBS).toHaveLength(20);
+    for (const gone of ['레알 오비에도', '지로나', '마요르카']) expect(LALIGA_2026_CLUBS).not.toContain(gone);
+    for (const up of ['라싱 산탄데르', '데포르티보 라코루냐', '말라가']) expect(LALIGA_2026_CLUBS).toContain(up);
+    for (const club of LALIGA_2026_CLUBS) {
+      const players = REAL_PLAYERS.filter((p) => p.club === club);
+      expect(players.length, club).toBeGreaterThanOrEqual(16);
+      expect(players.some((p) => p.role === 'GK'), club).toBe(true);
+    }
+  });
+
+  it('이강인은 아틀레티코 마드리드 한 곳에만', () => {
+    expect(REAL_PLAYERS.filter((p) => p.name === '이강인').map((p) => p.club)).toEqual(['아틀레티코 마드리드']);
+  });
+
+  it('실제 구단 팀은 4-3-3 선발 11명이 차고, 같은 구단은 같은 색', () => {
+    const [a, b] = [clubTeams(LALIGA_2026_CLUBS), clubTeams(LALIGA_2026_CLUBS)];
+    for (const t of a) expect(Object.values(t.lineup.slots).filter(Boolean), t.name).toHaveLength(11);
+    expect(a.map((t) => t.color)).toEqual(b.map((t) => t.color));
+    const run = playAll(createRun({ kind: 'LALIGA', name: '라리가', teams: a, myTeamIds: [], legs: 1 }));
+    expect(run.fixtures).toHaveLength(190);
+    expect(champion(run)).toBeDefined();
+  });
+});
+
+describe('대회 저장 (store)', () => {
+  it('6번째를 만들면 가장 오래된 대회가 지워지고, 내 경기 기록이 저장된다', () => {
+    const [mine, ...rest] = fakeTeams(4);
+    useStore.setState({ teams: [mine], leagueRuns: [] });
+    const store = () => useStore.getState();
+    const ids = Array.from({ length: 6 }, (_, i) =>
+      store().createLeague({ kind: 'CUSTOM', name: `리그${i}`, teams: [mine, ...rest], myTeamIds: [mine.id], legs: 1 }),
+    );
+    // 같은 밀리초에 만들어져도 순서대로 쌓이고 맨 앞(가장 먼저 만든 것)이 지워진다
+    expect(store().leagueRuns.map((r) => r.id)).toEqual(ids.slice(1));
+    const run = store().leagueRuns[0];
+    const my = nextMyFixture(run)!;
+    store().recordFixture(run.id, my.id, { home: 3, away: 1 });
+    expect(store().leagueRuns[0].fixtures.find((f) => f.id === my.id)!.score).toEqual({ home: 3, away: 1 });
+    store().simulateRound(run.id);
+    expect(currentRound(store().leagueRuns[0])).toBe(2);
+    store().removeLeague(run.id);
+    expect(store().leagueRuns).toHaveLength(MAX_LEAGUES - 1);
+  });
+
+  it('저장 데이터 불러올 때 v1·대회 종류·내 팀 있는 대회만, 최대 5개', () => {
+    const merge = useStore.persist.getOptions().merge!;
+    const good = createRun({ kind: 'CUSTOM', name: 'x', teams: fakeTeams(4), myTeamIds: ['t0'], legs: 1 });
+    const bad = [{ ...good, v: 2 }, { ...good, kind: 'MLS' }, { ...good, myTeamIds: [] }, { ...good, myTeamIds: undefined }, null, 'x'];
+    const merged = merge({ leagueRuns: [good, ...bad, ...Array(5).fill(good)] }, useStore.getState()) as ReturnType<typeof useStore.getState>;
+    expect(merged.leagueRuns).toHaveLength(MAX_LEAGUES);
+    expect(merged.leagueRuns.every((r) => r.v === 1)).toBe(true);
+    expect((merge({ leagueRuns: 'broken' }, useStore.getState()) as ReturnType<typeof useStore.getState>).leagueRuns).toEqual([]);
+  });
+});

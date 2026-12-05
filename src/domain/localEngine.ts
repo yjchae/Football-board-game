@@ -33,7 +33,8 @@ import {
   type SummaryVars,
 } from './commentary';
 import { analyzeTactic, tacticModifiers, type Modifiers, type ParsedTactic } from './tactics';
-import type { MatchEvent, Player, Role, Side } from './types';
+import { traitSource, traitsOf } from './playerFactory';
+import type { MatchEvent, Player, PlayerTraits, Role, Side } from './types';
 
 // ─────────────────────────────────────────────
 // 오프라인 엔진: AI 키가 없거나 AI 호출이 실패했을 때 쓰는
@@ -57,13 +58,36 @@ export function seededRng(seed: number): Rng {
 
 const pickOne = <T,>(arr: T[], rng: Rng): T => arr[Math.floor(rng() * arr.length)];
 
-function pickPlayer(ctx: SideContext, roles: Role[], rng: Rng, excludeId?: string): Player | undefined {
+/** 특성 값(0~100)에 비례해 한 명 고른다: 가중치 0.5~1.5배. rng()는 pickOne처럼 한 번만 쓴다 */
+function pickWeighted(list: Player[], trait: keyof PlayerTraits, rng: Rng): Player {
+  const weights = list.map((p) => 0.5 + traitsOf(p)[trait] / 100);
+  let r = rng() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < list.length; i++) {
+    r -= weights[i];
+    if (r < 0) return list[i];
+  }
+  return list[list.length - 1];
+}
+
+/** trait를 주면 그 특성이 높은 선수가 더 자주 뽑힌다 (없으면 균등) */
+function pickPlayer(ctx: SideContext, roles: Role[], rng: Rng, excludeId?: string, trait?: keyof PlayerTraits): Player | undefined {
   const field = ctx.onPitch.filter((fp) => fp.player.id !== excludeId);
   const pool = field.filter((fp) => roles.includes(fp.slotRole)).map((fp) => fp.player);
   const fallback = field.filter((fp) => fp.slotRole !== 'GK').map((fp) => fp.player);
   const list = pool.length ? pool : fallback;
-  return list.length ? pickOne(list, rng) : undefined;
+  if (!list.length) return undefined;
+  return trait ? pickWeighted(list, trait, rng) : pickOne(list, rng);
 }
+
+/**
+ * 슈터의 득점 특성 → 골 확률 배율 (득점 50 = 1배, 0~100 → 0.85~1.15배).
+ * 선수별 기록 근거가 있는 값('searched'·'recalled')만 반영한다.
+ * 스타일 근사('styled')는 근거가 없고, 추정('estimated')은 능력치에서 나와 팀 전력(teamPower)에 이미 들어 있으므로 1배.
+ */
+const finishing = (shooter: Player) => {
+  const source = traitSource(shooter);
+  return source === 'searched' || source === 'recalled' ? 0.85 + (traitsOf(shooter).goals / 100) * 0.3 : 1;
+};
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -119,7 +143,7 @@ function planSegment(ctx: SegmentContext, mods: Record<Side, Modifiers>, rng: Rn
     const my = teamPower(me);
     const their = teamPower(opp);
     const keeper = opp.onPitch.find((fp) => fp.slotRole === 'GK')?.player;
-    const defender = () => pickPlayer(opp, ['DF'], rng);
+    const defender = () => pickPlayer(opp, ['DF'], rng, undefined, 'defensiveActions');
     // 전술 보정 (S = 우리 팀, O = 상대 팀). 균형이면 controlAdd 0, 배율 1 → 기존 식과 같다
     const S = mods[side];
     const O = mods[other(side)];
@@ -131,10 +155,10 @@ function planSegment(ctx: SegmentContext, mods: Record<Side, Modifiers>, rng: Rn
     const goalAdd = clamp(S.goalAdd + O.concedeGoalAdd, -0.03, 0.03);
 
     for (let i = 0; i < chances; i++) {
-      const shooter = pickPlayer(me, ['FW', 'FW', 'MF'], rng);
+      const shooter = pickPlayer(me, ['FW', 'FW', 'MF'], rng, undefined, 'shotAttempts');
       if (!shooter) continue;
       const baseChance = clamp(0.12 + (my.attack - (their.defense + their.keeper) / 2) / 200, 0.04, 0.3);
-      const goalChance = clamp(baseChance + goalAdd, 0.04, 0.3);
+      const goalChance = clamp((baseChance + goalAdd) * finishing(shooter), 0.04, 0.3);
       const roll = rng();
       const m = minute();
 
@@ -142,14 +166,15 @@ function planSegment(ctx: SegmentContext, mods: Record<Side, Modifiers>, rng: Rn
         // 골 중 일부는 상대 수비수의 자책골 (골 확률 자체는 그대로)
         const og = rng() < 0.05 ? defender() : undefined;
         if (og) plans.push({ kind: 'ownGoal', minute: m, side, defender: og });
-        else plans.push({ kind: 'goal', minute: m, side, shooter, assist: pickPlayer(me, ['MF', 'FW'], rng, shooter.id), keeper });
+        else plans.push({ kind: 'goal', minute: m, side, shooter, assist: pickPlayer(me, ['MF', 'FW'], rng, shooter.id, 'chancesCreated'), keeper });
       } else if (roll < goalChance + 0.25 && keeper) {
         // 막힌 슈팅 일부는 골키퍼가 막아낸 페널티킥
         plans.push({ kind: 'saved', minute: m, side, shooter, keeper, defender: defender() ?? keeper, penalty: rng() < 0.005 });
       } else {
         const d = defender() ?? keeper ?? shooter;
         // 패스를 주는 선수는 슈팅한 선수와 다른 사람으로
-        const passer = pickPlayer(me, ['MF'], rng, shooter.id) ?? pickPlayer(me, ['DF', 'FW'], rng, shooter.id) ?? shooter;
+        const passer =
+          pickPlayer(me, ['MF'], rng, shooter.id, 'chancesCreated') ?? pickPlayer(me, ['DF', 'FW'], rng, shooter.id, 'chancesCreated') ?? shooter;
         // 빗나간 슈팅 일부는 페널티킥 실축
         plans.push({ kind: 'miss', minute: m, side, shooter, defender: d, midfielder: passer, penalty: rng() < 0.005 });
       }
@@ -157,11 +182,11 @@ function planSegment(ctx: SegmentContext, mods: Record<Side, Modifiers>, rng: Rn
 
     const anyone = () => pickPlayer(me, ['DF', 'MF', 'FW'], rng);
     const p1 = anyone();
-    if (p1 && rng() < Math.min(0.75, 0.5 * S.cornerMul)) plans.push({ kind: 'corner', minute: minute(), side, player: pickPlayer(me, ['MF'], rng) ?? p1 });
+    if (p1 && rng() < Math.min(0.75, 0.5 * S.cornerMul)) plans.push({ kind: 'corner', minute: minute(), side, player: pickPlayer(me, ['MF'], rng, undefined, 'chancesCreated') ?? p1 });
     const fw = pickPlayer(me, ['FW'], rng);
     if (fw && rng() < Math.min(0.35, 0.2 * S.offsideMul)) plans.push({ kind: 'offside', minute: minute(), side, player: fw });
 
-    const fouler = pickPlayer(me, ['DF', 'MF'], rng);
+    const fouler = pickPlayer(me, ['DF', 'MF'], rng, undefined, 'defensiveActions');
     if (fouler && rng() < Math.min(0.6, 0.45 * S.foulMul)) {
       const r = rng();
       const type = r < 0.04 * S.cardMul ? 'red' : r < 0.3 * S.cardMul ? 'yellow' : 'foul';

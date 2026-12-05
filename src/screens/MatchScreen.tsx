@@ -105,7 +105,16 @@ function TeamPicker({ label, teams, value, onChange }: { label: string; teams: T
 
 // ─────────────── 경기 진행 ───────────────
 
-function LiveMatch({ matchId, home, away, onExit }: { matchId: string; home: Team; away: Team; onExit(): void }) {
+interface LiveMatchProps {
+  matchId: string;
+  home: Team;
+  away: Team;
+  onExit(): void;
+  /** 대회 경기: 종료 점수를 한 번 받는다 (나가기면 호출 안 됨) */
+  onFinished?(score: { home: number; away: number }): void;
+}
+
+export function LiveMatch({ matchId, home, away, onExit, onFinished }: LiveMatchProps) {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const addMatchRecord = useStore((s) => s.addMatchRecord);
@@ -146,12 +155,14 @@ function LiveMatch({ matchId, home, away, onExit }: { matchId: string; home: Tea
   const soundOn = settings.sfx || settings.voice;
   const toggleSound = () => updateSettings(soundOn ? { sfx: false, voice: false } : { sfx: true, voice: true });
 
+  const score = scoreOf(state.events);
   // 경기가 끝나면 기록 저장 (같은 경기는 id가 같아서 한 번만 남는다)
   useEffect(() => {
-    if (state.phase === 'fulltime') addMatchRecord(buildMatchRecord(matchId, sides, state.events));
+    if (state.phase !== 'fulltime') return;
+    addMatchRecord(buildMatchRecord(matchId, sides, state.events));
+    onFinished?.(score);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.phase]);
-  const score = scoreOf(state.events);
   const half = SEGMENTS[state.segIndex]?.half ?? 1;
 
   const phaseLabel = {
@@ -268,12 +279,12 @@ function LiveMatch({ matchId, home, away, onExit }: { matchId: string; home: Tea
             <summary>📜 전체 중계 기록 보기</summary>
             <EventFeed events={state.events} sides={sides} />
           </details>
-          <button className="btn btn--primary btn--xl" onClick={onExit}>🔄 새 경기</button>
+          <button className="btn btn--primary btn--xl" onClick={onExit}>{onFinished ? '🏆 대회로 돌아가기' : '🔄 새 경기'}</button>
         </div>
       )}
 
       {state.phase !== 'fulltime' && (
-        <button className="btn btn--text" onClick={() => confirm('경기를 그만둘까요?') && onExit()}>경기 나가기</button>
+        <button className="btn btn--text" onClick={() => confirm(onFinished ? '경기를 그만둘까요? 이 경기는 치르지 않은 것으로 남아요.' : '경기를 그만둘까요?') && onExit()}>경기 나가기</button>
       )}
     </div>
   );

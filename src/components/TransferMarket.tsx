@@ -5,6 +5,7 @@ import { toGamePlayers } from '../domain/randomSquad';
 import type { Player, Role, Team } from '../domain/types';
 import { useStore } from '../store/useStore';
 import { tierOf } from './PlayerCard';
+import { TraitRadar } from './TraitRadar';
 
 // ─────────────────────────────────────────────
 // 이적시장: 1) 내보낼 내 선수 2) 데려올 선수 3) 확인 → 교환
@@ -140,6 +141,7 @@ export function TransferMarket({ team, onClose }: { team: Team; onClose(): void 
             <p>
               <b>{out.name}</b>(OVR {out.overall})를 내보내고 <b>{incoming.name}</b>(OVR {incoming.overall})을 데려와요.
             </p>
+            <TraitRadar player={toGamePlayers([incoming])[0]} compare={out} />
             <p className="muted small">내보낸 선수는 돌아오지 않을 수 있어요. 자리와 등번호는 새 선수가 이어받아요.</p>
             <footer className="modal__foot">
               <span className="spacer" />
@@ -150,7 +152,7 @@ export function TransferMarket({ team, onClose }: { team: Team; onClose(): void 
         )}
 
         <p className="muted small">
-          ⚠️ 소속팀은 2025-26 시즌 무렵 기준이라 지금과 다를 수 있어요. 능력치는 게임용 추정치이고, 이름이 같은 선수는 데려올 수 없어요.
+          ⚠️ 소속팀은 라리가·이강인 등 일부만 2026-27 시즌(2026년 12월) 기준이고, 나머지 리그는 2025-26 시즌 무렵 기준이라 실제와 다를 수 있어요. 능력치는 게임용 추정치이고, 이름이 같은 선수는 데려올 수 없어요.
         </p>
       </div>
     </div>

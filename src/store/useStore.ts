@@ -1,6 +1,17 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { FORMATIONS, autoLineup, changeFormation, emptyLineup, parseFormationId } from '../domain/formations';
+import {
+  createRun,
+  leagueToReplace,
+  MAX_LEAGUES,
+  recordFixture,
+  simulateRound,
+  type CompKind,
+  type LeagueRun,
+  type NewRunInput,
+  type Score,
+} from '../domain/league';
 import { MAX_SQUAD, swapInTeam } from '../domain/market';
 import { lineupFromPhoto } from '../domain/positions';
 import type { AiSettings, Lineup, MatchRecord, Player, Point, Team } from '../domain/types';
@@ -53,6 +64,8 @@ interface State {
   history: MatchRecord[];
   /** 직접 입력한 포메이션 id ("3-4-3" 형식, 오래된 것이 앞) */
   customFormations: string[];
+  /** 리그·대회 (오래된 것이 앞, 최대 MAX_LEAGUES개) */
+  leagueRuns: LeagueRun[];
 
   addTeam(name: string, emoji: string, color: string): string;
   updateTeam(teamId: string, patch: Partial<Pick<Team, 'name' | 'emoji' | 'color'>>): void;
@@ -80,9 +93,35 @@ interface State {
 
   addMatchRecord(record: MatchRecord): void;
   clearHistory(): void;
+
+  /** 대회 만들기 → 새 대회 id. 가득 차 있으면 leagueToReplace가 고른 대회를 지운다. 규칙에 안 맞으면 Error */
+  createLeague(input: NewRunInput): string;
+  /** 내 경기 결과 기록 (그 라운드 내 경기가 끝나면 나머지 자동 계산·다음 단계 대진) */
+  recordFixture(runId: string, fixtureId: string, score: Score, pens?: Score): void;
+  /** 이번 라운드 남은 경기를 모두 빠른 결과로 ([결과만 보기]·쉬는 라운드) */
+  simulateRound(runId: string): void;
+  removeLeague(runId: string): void;
 }
 
 const mapTeam = (teams: Team[], id: string, fn: (t: Team) => Team) => teams.map((t) => (t.id === id ? fn(t) : t));
+const mapRun = (runs: LeagueRun[], id: string, fn: (r: LeagueRun) => LeagueRun) => runs.map((r) => (r.id === id ? fn(r) : r));
+
+const COMP_KINDS: readonly CompKind[] = ['EPL', 'LALIGA', 'UCL', 'WC', 'CUSTOM'];
+
+/** 저장된 대회가 지금 형식(v1)인지 (화면이 내 팀 하나 이상을 전제로 하므로 myTeamIds도 확인) */
+const isLeagueRun = (r: unknown): r is LeagueRun => {
+  if (!r || typeof r !== 'object') return false;
+  const run = r as LeagueRun;
+  return (
+    run.v === 1 &&
+    COMP_KINDS.includes(run.kind) &&
+    Array.isArray(run.myTeamIds) &&
+    run.myTeamIds.length > 0 &&
+    run.myTeamIds.every((id) => typeof id === 'string') &&
+    Array.isArray(run.teams) &&
+    Array.isArray(run.fixtures)
+  );
+};
 
 export const useStore = create<State>()(
   persist(
@@ -91,6 +130,7 @@ export const useStore = create<State>()(
       settings: DEFAULT_SETTINGS,
       history: [],
       customFormations: [],
+      leagueRuns: [],
 
       addTeam(name, emoji, color) {
         const id = uid('team-');
@@ -188,6 +228,24 @@ export const useStore = create<State>()(
       clearHistory() {
         set({ history: [] });
       },
+
+      createLeague(input) {
+        const run = createRun(input);
+        set((s) => {
+          const drop = leagueToReplace(s.leagueRuns);
+          return { leagueRuns: [...s.leagueRuns.filter((r) => r !== drop), run] };
+        });
+        return run.id;
+      },
+      recordFixture(runId, fixtureId, score, pens) {
+        set((s) => ({ leagueRuns: mapRun(s.leagueRuns, runId, (r) => recordFixture(r, fixtureId, score, s.teams, pens)) }));
+      },
+      simulateRound(runId) {
+        set((s) => ({ leagueRuns: mapRun(s.leagueRuns, runId, (r) => simulateRound(r, s.teams)) }));
+      },
+      removeLeague(runId) {
+        set((s) => ({ leagueRuns: s.leagueRuns.filter((r) => r.id !== runId) }));
+      },
     }),
     {
       name: 'card-football-v1',
@@ -203,6 +261,7 @@ export const useStore = create<State>()(
           customFormations: Array.isArray(p.customFormations)
             ? p.customFormations.filter((f) => typeof f === 'string' && parseFormationId(f)).slice(-MAX_CUSTOM_FORMATIONS)
             : [],
+          leagueRuns: Array.isArray(p.leagueRuns) ? p.leagueRuns.filter(isLeagueRun).slice(-MAX_LEAGUES) : [],
         };
       },
     },

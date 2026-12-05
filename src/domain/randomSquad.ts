@@ -1,5 +1,5 @@
 import { REAL_PLAYERS, type LeagueId, type RealPlayer } from '../data/realPlayers';
-import { statsFromOverall } from './playerFactory';
+import { measuredTraits, statsFromOverall } from './playerFactory';
 import type { Player, Role } from './types';
 
 // ─────────────────────────────────────────────
@@ -88,6 +88,7 @@ export function toGamePlayers(drafted: RealPlayer[], usedNumbers: number[] = [])
   return drafted.map((p) => {
     const number = nextFreeNumber(p.role, used);
     used.add(number);
+    const traits = measuredTraits(p.name);
     return {
       name: p.name,
       number,
@@ -95,6 +96,7 @@ export function toGamePlayers(drafted: RealPlayer[], usedNumbers: number[] = [])
       position: p.position,
       overall: p.overall,
       stats: statsFromOverall(p.role, p.overall),
+      ...(traits && { traits }),
     };
   });
 }

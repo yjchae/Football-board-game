@@ -14,6 +14,19 @@ export interface PlayerStats {
   physical: number; // 피지컬
 }
 
+/** 선수 특성 6축 (FotMob식, 같은 포지션 안 백분위 0~100) */
+export interface PlayerTraits {
+  touches: number; // 터치
+  chancesCreated: number; // 기회 창출
+  aerialWon: number; // 공중볼 경합 성공
+  defensiveActions: number; // 수비적 행동
+  goals: number; // 득점
+  shotAttempts: number; // 슛 시도
+}
+
+/** 특성 표(data/traits.ts) 한 행의 근거 수준: 웹 검색 확인 / 기억한 시즌 기록 / 포지션·스타일 근사 */
+export type TraitSource = 'searched' | 'recalled' | 'styled';
+
 export interface Player {
   id: string;
   name: string;
@@ -25,6 +38,8 @@ export interface Player {
   stats: PlayerStats;
   /** 카드 사진 (압축된 dataURL) */
   photo?: string;
+  /** 특성 표 값 (실존 선수 데이터에서 뽑을 때만 붙인다. 없으면 traitsOf가 능력치로 추정) */
+  traits?: PlayerTraits;
 }
 
 /** 포메이션 위 한 자리 */

@@ -5,6 +5,7 @@ import type { Player, Role } from '../domain/types';
 import { useStore } from '../store/useStore';
 import { dataUrlToBase64, resizeImage } from '../utils/image';
 import { STAT_LABELS } from './PlayerCard';
+import { TraitRadar } from './TraitRadar';
 
 // ─────────────────────────────────────────────
 // 선수 등록/수정 창
@@ -82,6 +83,8 @@ export function PlayerEditor({ initial, onSave, onDelete, onClose }: Props) {
           <h3>{initial ? '선수 수정' : '새 선수 등록'}</h3>
           <button className="icon-btn" onClick={onClose} aria-label="닫기">✕</button>
         </header>
+
+        {initial && <TraitRadar player={draft} />}
 
         {/* ── 1. 카드 사진 */}
         <section className="scan">

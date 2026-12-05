@@ -1,4 +1,5 @@
 import type { SegmentContext, SideContext } from '../domain/match';
+import { traitsOf } from '../domain/playerFactory';
 import { josa as j } from '../utils/josa';
 import { analyzeTactic, TACTIC_INFO, TACTIC_MAX, winningMatchups, type TacticKey } from '../domain/tactics';
 
@@ -12,6 +13,7 @@ export const MATCH_SYSTEM_PROMPT = `너는 어린이를 위한 축구 보드게�
 
 규칙:
 - 능력치가 높고 포지션이 맞는 팀이 유리하지만, 축구답게 의외의 결과도 가끔 나와야 해.
+- 선수 특성(득점·슛 시도·기회 창출 등)이 높은 선수가 그 장면(골·슈팅·도움)에 더 자주 나오게 해.
 - 15분 구간에 골은 보통 0~2개. 이벤트는 4~9개.
 - 반드시 주어진 선수 id만 사용하고, 그 선수가 실제로 경기장에 있는 팀(side)과 맞춰.
 - 문장은 한국어, 초등학생이 읽기 쉽고 신나는 해설 말투. 폭력적이거나 무서운 표현은 금지.
@@ -44,8 +46,10 @@ export const MATCH_SYSTEM_PROMPT = `너는 어린이를 위한 축구 보드게�
 function describeSide(s: SideContext): string {
   const field = s.onPitch
     .map(
-      ({ player: p, slotLabel }) =>
-        `  - id:${p.id} | ${p.name} #${p.number} | 자리:${slotLabel} (원래 ${p.position}) | OVR ${p.overall} | 속${p.stats.pace} 슛${p.stats.shooting} 패${p.stats.passing} 드${p.stats.dribbling} 수${p.stats.defending} 피${p.stats.physical}`,
+      ({ player: p, slotLabel }) => {
+        const t = traitsOf(p);
+        return `  - id:${p.id} | ${p.name} #${p.number} | 자리:${slotLabel} (원래 ${p.position}) | OVR ${p.overall} | 속${p.stats.pace} 슛${p.stats.shooting} 패${p.stats.passing} 드${p.stats.dribbling} 수${p.stats.defending} 피${p.stats.physical} | 특성(같은 포지션 백분위) 터치${t.touches} 기회창출${t.chancesCreated} 공중볼${t.aerialWon} 수비행동${t.defensiveActions} 득점${t.goals} 슛시도${t.shotAttempts}`;
+      },
     )
     .join('\n');
   return `${s.side === 'home' ? '홈' : '원정'}팀 "${s.teamName}" (${s.formation}, 경기장 ${s.onPitch.length}명)\n${field}`;

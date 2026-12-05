@@ -62,3 +62,10 @@ describe('AI 프롬프트 — 감독 전술 노트', () => {
     expect(prompt.indexOf('감독 전술 노트')).toBeLessThan(prompt.indexOf('현재 점수'));
   });
 });
+
+describe('AI 프롬프트 — 선수 특성', () => {
+  it('선수 줄마다 특성 6개가 붙는다', () => {
+    const prompt = buildSegmentPrompt(ctxWith('', ''));
+    expect(prompt).toMatch(/터치\d+ 기회창출\d+ 공중볼\d+ 수비행동\d+ 득점\d+ 슛시도\d+/);
+  });
+});

@@ -1,4 +1,5 @@
-import type { PlayerStats, Role } from './types';
+import { TRAITS } from '../data/traits';
+import type { Player, PlayerStats, PlayerTraits, Role, TraitSource } from './types';
 
 // ─────────────────────────────────────────────
 // 종합 능력치(OVR) + 역할만으로 세부 능력치를 만들어 주는 도우미
@@ -25,4 +26,95 @@ export function statsFromOverall(role: Role, overall: number): PlayerStats {
     defending: clampStat(overall + bonus.defending),
     physical: clampStat(overall + bonus.physical),
   };
+}
+
+// ─────────────── 선수 특성 6축 ───────────────
+// 실존 선수에서 뽑을 때 붙은 특성 표(data/traits.ts) 값이 있으면 그 값, 없으면 능력치·세부 포지션으로 추정한다.
+// 추정값은 "같은 역할의 OVR 75 선수 = 50"을 기준으로 한 백분위 근사다.
+
+type TraitKey = keyof PlayerTraits;
+const TRAIT_KEYS: TraitKey[] = ['touches', 'chancesCreated', 'aerialWon', 'defensiveActions', 'goals', 'shotAttempts'];
+
+/** 능력치 → 특성 원점수 (백분위로 바꾸기 전) */
+function rawTraits(s: PlayerStats): PlayerTraits {
+  return {
+    touches: (s.passing * 2 + s.dribbling) / 3,
+    chancesCreated: (s.passing * 3 + s.dribbling) / 4,
+    aerialWon: (s.physical * 2 + s.defending) / 3,
+    defensiveActions: (s.defending * 2 + s.physical) / 3,
+    goals: (s.shooting * 3 + s.dribbling) / 4,
+    shotAttempts: (s.shooting * 2 + s.dribbling + s.pace) / 4,
+  };
+}
+
+/** 세부 포지션 보정 (같은 역할·OVR이라도 ST와 LW가 다르게 나오도록) */
+const WIDE_FW: Partial<PlayerTraits> = { touches: 8, chancesCreated: 5, aerialWon: -15, shotAttempts: 8 };
+const FULLBACK: Partial<PlayerTraits> = { touches: 8, chancesCreated: 8, aerialWon: -5 };
+const POSITION_ADJUST: Record<string, Partial<PlayerTraits>> = {
+  ST: { touches: -10, chancesCreated: -5, aerialWon: 12, defensiveActions: -5, goals: 8, shotAttempts: 5 },
+  CF: { touches: -5, aerialWon: 6, goals: 6, shotAttempts: 4 },
+  LW: WIDE_FW,
+  RW: WIDE_FW,
+  LM: WIDE_FW,
+  RM: WIDE_FW,
+  CAM: { touches: 5, chancesCreated: 12, aerialWon: -8 },
+  CM: { touches: 5 },
+  CDM: { touches: 3, defensiveActions: 12, goals: -8, shotAttempts: -5 },
+  CB: { chancesCreated: -10, aerialWon: 12, defensiveActions: 8, goals: -5 },
+  LB: FULLBACK,
+  RB: FULLBACK,
+  LWB: FULLBACK,
+  RWB: FULLBACK,
+};
+
+/** 세부 포지션 → 역할 (카드 표기가 낯설면 미드필더로 본다) */
+function roleOfPosition(position: string): Role {
+  const p = position.toUpperCase();
+  if (p === 'GK') return 'GK';
+  if (/B$/.test(p)) return 'DF';
+  if (['ST', 'CF', 'LW', 'RW', 'LF', 'RF', 'FW'].includes(p)) return 'FW';
+  return 'MF';
+}
+
+const clampTrait = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+
+/** 능력치 + 세부 포지션 → 추정 특성 (0~100) */
+export function traitsFromStats(stats: PlayerStats, position: string): PlayerTraits {
+  const raw = rawTraits(stats);
+  const base = rawTraits(statsFromOverall(roleOfPosition(position), 75));
+  const adjust = POSITION_ADJUST[position.toUpperCase()] ?? {};
+  const out = {} as PlayerTraits;
+  for (const k of TRAIT_KEYS) out[k] = clampTrait(50 + (raw[k] - base[k]) * 3 + (adjust[k] ?? 0));
+  return out;
+}
+
+/** 특성 표 (data/traits.ts, 키는 데이터 파일의 한국어 이름 그대로) — 실존 선수를 게임 선수로 바꿀 때(toGamePlayers)만 쓴다 */
+export function measuredTraits(name: string): PlayerTraits | undefined {
+  const row = Object.hasOwn(TRAITS, name) ? TRAITS[name] : undefined;
+  if (!row) return undefined;
+  const [touches, chancesCreated, aerialWon, defensiveActions, goals, shotAttempts] = row;
+  return { touches, chancesCreated, aerialWon, defensiveActions, goals, shotAttempts };
+}
+
+/**
+ * 화면·엔진이 쓰는 특성: 저장된 특성 표 값 → 없으면 능력치 추정.
+ * 이름으로 표를 다시 찾지 않는다 — 사진으로 등록한 동명 선수가 스타 값을 받지 않도록.
+ */
+export function traitsOf(player: Pick<Player, 'stats' | 'position' | 'traits'>): PlayerTraits {
+  return player.traits ?? traitsFromStats(player.stats, player.position);
+}
+
+/** 특성 표 값을 가진 선수인지 (실존 선수에서 뽑은 선수). 값의 근거 수준은 traitSource로 본다 */
+export function isMeasured(player: Pick<Player, 'traits'>): boolean {
+  return !!player.traits;
+}
+
+/**
+ * 특성 값의 근거 수준. 'estimated' = 표 값 없이 능력치로 추정.
+ * 저장된 특성이 있을 때만 이름으로 표의 근거 수준을 읽는다. 표에 없는 이름(이름을 바꾼 선수)은 가장 낮은 'styled'.
+ * ponytail: 표 값이 나중에 바뀌어도 저장된 선수의 traits는 예전 값 그대로 — 근거 수준은 지금 표 기준.
+ */
+export function traitSource(player: Pick<Player, 'name' | 'traits'>): TraitSource | 'estimated' {
+  if (!player.traits) return 'estimated';
+  return Object.hasOwn(TRAITS, player.name) ? TRAITS[player.name][6] : 'styled';
 }

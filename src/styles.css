@@ -769,3 +769,71 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
   body.is-playing .live__status { margin: 4px 0; }
   body.is-playing .playarea { --live-chrome: 232px; }
 }
+
+/* ═════════════ 선수 특성 레이더 ═════════════ */
+.trait-radar { margin: 0 0 12px; }
+.trait-radar__head { display: flex; align-items: center; gap: 8px; }
+.trait-radar__head h4 { font-family: var(--font-display); font-size: 1.1rem; margin: 0; }
+.trait-radar__badge--ok { color: var(--ok); }
+.trait-radar__badge--accent { color: var(--accent); }
+.trait-radar__badge--warn { color: var(--warn); }
+.trait-radar svg { width: 100%; max-width: 300px; margin: 0 auto; display: block; }
+.trait-radar__grid { fill: none; stroke: var(--line); stroke-width: 1; }
+.trait-radar__value { fill: var(--accent); fill-opacity: 0.35; stroke: var(--accent); stroke-width: 2; }
+.trait-radar__compare { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 4 3; }
+.trait-radar__label { font-size: 13px; fill: var(--text); }
+.trait-radar__num { font-family: var(--font-num); fill: var(--muted); }
+
+/* ═════════════ 🏆 리그 탭 ═════════════ */
+.league { max-width: 760px; margin: 20px auto; }
+.league > .btn--text.btn--inline { margin: 0 0 12px; }
+.league-title { font-size: clamp(1.6rem, 6vw, 2.4rem); margin-bottom: 8px; overflow-wrap: anywhere; }
+.league .empty p { margin: 0 0 18px; }
+.league-list { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.league-row { width: 100%; flex-direction: column; align-items: flex-start; gap: 4px; color: var(--text); min-height: 44px; }
+.league-row__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.league-row small { overflow-wrap: anywhere; }
+.league-banner { display: flex; align-items: flex-start; gap: 8px; width: 100%; margin: 12px 0 0; }
+.league-banner > span { flex: 1; }
+.league-me { color: var(--accent); }
+.league-vs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; font-weight: 700; font-size: 1.1rem; margin: 8px 0 14px; }
+.league-vs > b { font-family: var(--font-num); color: var(--muted); }
+.league-gap { margin-top: 12px; }
+.league-tabs { margin: 8px 0 12px; }
+.league-sub { font-family: var(--font-display); font-size: 1.05rem; margin: 18px 0 8px; color: var(--muted); }
+.league-kind__icon { font-size: 1.5rem; width: 32px; text-align: center; flex-shrink: 0; }
+.league-summary { display: flex; flex-direction: column; gap: 4px; }
+.league-chips .league-chip { display: inline-flex; align-items: center; }
+.league-chip button { background: none; border: 0; color: inherit; padding: 0 0 0 8px; font-weight: 700; }
+.league-bar--accent { color: var(--accent); }
+.league-bar--warn { color: var(--warn); }
+
+/* 순위표: 360px에서도 가로 스크롤 없이 (팀 이름만 말줄임) */
+.league-table { table-layout: fixed; margin: 0 0 8px; }
+.league-table th, .league-table td { padding: 6px 2px; }
+.league-table td { font-size: 0.85rem; }
+.league-table th:nth-child(1) { width: 22px; }
+.league-table th:nth-child(n + 3) { width: 24px; }
+.league-table th:nth-child(7), .league-table th:nth-child(8) { width: 32px; }
+.league-table thead th:nth-child(3) { font-size: 0.7rem; }
+.league-table__team { text-align: left !important; color: var(--text) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.league-table tr.is-me { background: var(--surface-2); }
+.league-qual--accent td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.league-qual--warn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+
+/* 경기 카드 (토너먼트·경기 결과) */
+.league-matches { margin-top: 12px; }
+.league-match { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px 8px; }
+.league-match__team { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.league-match__team--away { text-align: right; }
+.league-match__team.is-win { font-weight: 700; }
+.league-match__score { font-family: var(--font-num); color: var(--accent); white-space: nowrap; }
+.league-match__pens { grid-column: 1 / -1; text-align: center; }
+.league-pager { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.league-pager .icon-btn { min-width: 44px; min-height: 44px; font-size: 1.6rem; }
+
+.league button:focus-visible, .nav button:focus-visible, .modal__panel button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.nav button { white-space: nowrap; }
+@media (max-width: 375px) {
+  .nav button { padding: 8px 6px; }
+}
