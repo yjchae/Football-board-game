@@ -2,7 +2,7 @@ import { REAL_PLAYERS, type RealPlayer } from '../data/realPlayers';
 import { uid } from '../utils/id';
 import { autoLineup } from './formations';
 import { buildSideContext, createMatchSide, teamPower } from './match';
-import { toGamePlayers } from './randomSquad';
+import { toGamePlayers, type SquadPlayer } from './randomSquad';
 import type { Team } from './types';
 
 // ─────────────────────────────────────────────
@@ -83,7 +83,7 @@ function hash(text: string): number {
 }
 
 /** 실존 선수 명단 → 게임 팀 (4-3-3 자동 배치) */
-export function buildRealTeam(name: string, players: RealPlayer[]): Team {
+export function buildRealTeam(name: string, players: SquadPlayer[]): Team {
   const list = toGamePlayers(players).map((p) => ({ ...p, id: uid('p-') }));
   const h = hash(name);
   return {

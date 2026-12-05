@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LALIGA_2026_CLUBS } from '../data/competitions';
+import { EPL_2026_CLUBS, LALIGA_2026_CLUBS, UCL_2026_CLUBS } from '../data/competitions';
+import { NATIONS } from '../data/nations/worldcup2026';
 import { REAL_PLAYERS } from '../data/realPlayers';
 import { createDemoTeams } from '../store/demoTeams';
 import { useStore } from '../store/useStore';
@@ -248,6 +249,28 @@ describe('대회 저장 개수', () => {
 });
 
 describe('대회 구단 데이터', () => {
+  it('월드컵 48개국 12개 조와 768장의 대회 전용 카드', () => {
+    expect(NATIONS).toHaveLength(48);
+    expect(NATIONS.map((nation) => nation.group).join('')).toBe([...('ABCDEFGHIJKL')].map((group) => group.repeat(4)).join(''));
+    expect(NATIONS.map((nation) => nation.name).join('|')).toBe('멕시코|남아프리카 공화국|대한민국|체코|스위스|캐나다|보스니아 헤르체고비나|카타르|브라질|모로코|스코틀랜드|아이티|미국|오스트레일리아|파라과이|튀르키예|독일|코트디부아르|에콰도르|퀴라소|네덜란드|일본|스웨덴|튀니지|벨기에|이집트|이란|뉴질랜드|스페인|카보베르데|우루과이|사우디아라비아|프랑스|노르웨이|세네갈|이라크|아르헨티나|오스트리아|알제리|요르단|콜롬비아|포르투갈|콩고 민주 공화국|우즈베키스탄|잉글랜드|크로아티아|가나|파나마');
+    expect(new Set(NATIONS.flatMap((nation) => nation.players.map((player) => player.name))).size).toBe(768);
+    for (const nation of NATIONS) {
+      expect(['GK', 'DF', 'MF', 'FW'].map((role) => nation.players.filter((player) => player.role === role).length), nation.name).toEqual([2, 5, 5, 4]);
+      expect(REAL_PLAYERS.some((player) => player.club === nation.name)).toBe(false);
+    }
+  });
+
+  it('EPL 승격과 강등, 챔스 36팀과 대회별 선수단', () => {
+    expect(new Set(EPL_2026_CLUBS).size).toBe(20);
+    expect(new Set(UCL_2026_CLUBS).size).toBe(36);
+    expect(EPL_2026_CLUBS).toEqual(expect.arrayContaining(['헐 시티', '코번트리', '입스위치']));
+    for (const relegated of ['울버햄프턴', '번리', '웨스트햄']) expect(EPL_2026_CLUBS).not.toContain(relegated);
+    for (const club of [...EPL_2026_CLUBS, ...UCL_2026_CLUBS]) {
+      const roster = REAL_PLAYERS.filter((player) => player.club === club);
+      expect(roster.length, club).toBeGreaterThanOrEqual(16);
+      expect(roster.some((player) => player.role === 'GK'), club).toBe(true);
+    }
+  });
   it('라리가 2026-27: 20개 구단, 강등 3팀 없음, 승격 3팀 포함, 구단마다 16명+·GK 1명+', () => {
     expect(LALIGA_2026_CLUBS).toHaveLength(20);
     for (const gone of ['레알 오비에도', '지로나', '마요르카']) expect(LALIGA_2026_CLUBS).not.toContain(gone);

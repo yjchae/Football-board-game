@@ -109,12 +109,9 @@ export function isMeasured(player: Pick<Player, 'traits'>): boolean {
   return !!player.traits;
 }
 
-/**
- * 특성 값의 근거 수준. 'estimated' = 표 값 없이 능력치로 추정.
- * 저장된 특성이 있을 때만 이름으로 표의 근거 수준을 읽는다. 표에 없는 이름(이름을 바꾼 선수)은 가장 낮은 'styled'.
- * ponytail: 표 값이 나중에 바뀌어도 저장된 선수의 traits는 예전 값 그대로 — 근거 수준은 지금 표 기준.
- */
-export function traitSource(player: Pick<Player, 'name' | 'traits'>): TraitSource | 'estimated' {
+export function traitSource(player: Pick<Player, 'name' | 'traits' | 'traitSource'>): TraitSource | 'estimated' {
   if (!player.traits) return 'estimated';
-  return Object.hasOwn(TRAITS, player.name) ? TRAITS[player.name][6] : 'styled';
+  if (player.traitSource) return player.traitSource;
+  const row = Object.hasOwn(TRAITS, player.name) && TRAITS[player.name];
+  return row && TRAIT_KEYS.every((key, index) => player.traits![key] === row[index]) ? row[6] : 'styled';
 }

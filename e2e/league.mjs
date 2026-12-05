@@ -62,7 +62,9 @@ await noHScroll('리그 빈 화면');
 
 // 3) 라리가 대회 만들기 → 결과만 보기 → 순위표 반영
 await page.getByTestId('league-new').click();
-if (!(await page.getByTestId('league-kind-EPL').isDisabled())) fail('EPL은 준비 중(disabled)이어야 함');
+for (const kind of ['EPL', 'UCL', 'WC']) {
+  if (!(await page.getByTestId('league-kind-' + kind).isEnabled())) fail(kind + ' 대회를 만들 수 있어야 함');
+}
 await page.getByTestId('league-kind-LALIGA').click();
 await page.getByTestId('league-search').fill('아틀레티코');
 await page.getByTestId('league-real-list').getByRole('button', { name: /아틀레티코 마드리드/ }).click();
@@ -106,7 +108,8 @@ for (const b of await page.getByTestId('league-my-list').getByRole('button').all
 const real = page.getByTestId('league-real-list').getByRole('button');
 await real.nth(0).click();
 if (!(await page.getByTestId('league-next-step').isDisabled())) fail('3팀이면 [다음] disabled여야 함');
-await real.nth(1).click();
+await page.getByRole('radio', { name: '국가대표' }).click();
+await real.filter({ hasText: '대한민국' }).click();
 await page.getByTestId('league-next-step').click();
 await page.getByText('단판 · 팀당 3경기').waitFor();
 await page.getByTestId('league-create').click();
@@ -124,6 +127,35 @@ await page.getByRole('button', { name: /동네 리그/ }).click();
 await page.getByTestId('league-delete').click();
 await page.getByText('저장된 대회 1/5').waitFor();
 
+for (const [kind, team, count] of [['EPL', '코번트리', 20], ['UCL', '코모', 36], ['WC', '대한민국', 48]]) {
+  await page.getByTestId('league-new').click();
+  await page.getByTestId('league-kind-' + kind).click();
+  const candidates = page.getByTestId('league-real-list').getByRole('button');
+  await candidates.filter({ hasText: team }).click();
+  if (await candidates.count() !== count) fail(kind + ' 참가팀 수 오류');
+  await page.getByTestId('league-next-step').click();
+  await page.getByTestId('league-create').click();
+  await page.getByTestId('league-run').waitFor();
+  if (kind === 'WC' || kind === 'UCL') {
+    const rounds = kind === 'WC' ? 3 : 8;
+    for (let round = 0; round < rounds; round++) await page.getByTestId('league-quick').click();
+    await page.getByRole('tab', { name: '토너먼트' }).click();
+    const matches = await page.getByTestId('league-bracket').locator('li').count();
+    if (matches !== (kind === 'WC' ? 16 : 8)) fail(kind + ' 토너먼트 대진 수 오류: ' + matches);
+  }
+  await noHScroll(kind);
+  await page.getByRole('button', { name: '← 대회 목록' }).click();
+}
+
+const rosterChunk = await page.evaluate(() => performance.getEntriesByType('resource').find((entry) => entry.name.includes('/worldcup2026-'))?.name);
+if (!rosterChunk) fail('국가대표 명단이 별도 청크로 로드되어야 함');
+await page.waitForFunction(async (url) => !!(await caches.match(url)), rosterChunk);
+await context.setOffline(true);
+await page.reload();
+await page.getByRole('button', { name: '🏆 리그' }).click();
+await page.getByTestId('league-new').click();
+await page.getByTestId('league-kind-WC').click();
+await page.getByTestId('league-real-list').getByRole('button', { name: /대한민국/ }).waitFor();
 await context.close();
 await browser.close();
 

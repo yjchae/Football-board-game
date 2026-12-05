@@ -2,7 +2,7 @@ import type { Role } from '../../domain/types';
 
 export type LeagueId =
   | 'EPL' | 'KLEAGUE' | 'MLS' | 'LIGUE1' | 'LALIGA' | 'SERIEA' | 'BRASILEIRAO' | 'SAUDI'
-  | 'BUNDESLIGA' | 'EREDIVISIE' | 'PORTUGAL' | 'TURKEY' | 'SCOTLAND' | 'JLEAGUE' | 'ARGENTINA';
+  | 'BUNDESLIGA' | 'EREDIVISIE' | 'PORTUGAL' | 'TURKEY' | 'SCOTLAND' | 'JLEAGUE' | 'ARGENTINA' | 'OTHER';
 
 export interface League {
   id: LeagueId;

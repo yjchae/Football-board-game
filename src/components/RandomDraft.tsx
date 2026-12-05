@@ -128,7 +128,7 @@ export function RandomDraft({ team, onClose }: { team: Team; onClose(): void }) 
         )}
 
         <p className="muted small">
-          ⚠️ 소속팀은 2025-26 시즌 무렵 기준이라 지금과 다를 수 있어요. 능력치는 게임용 추정치이고, 등번호는 비어 있는 번호로 자동으로 붙여요.
+          ⚠️ EPL·라리가·챔피언스리그 참가 구단은 2026년 12월 기준이며, 다른 구단에는 이전 시즌 카드가 있어요. 능력치는 게임용 추정치이고, 등번호는 빈 번호로 붙여요.
         </p>
 
         <footer className="modal__foot">

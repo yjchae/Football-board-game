@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
-import { LALIGA_2026_CLUBS } from '../data/competitions';
+import { useEffect, useMemo, useState } from 'react';
+import type { SquadPlayer } from '../domain/randomSquad';
+import { EPL_2026_CLUBS, LALIGA_2026_CLUBS, OTHER_CLUB_LEAGUES, UCL_2026_CLUBS } from '../data/competitions';
 import { LEAGUES, REAL_PLAYERS, type RealPlayer } from '../data/realPlayers';
 import { onPitchIds } from '../domain/formations';
 import {
   buildRealTeam,
   champion,
-  clubTeams,
   CUSTOM_MAX_TEAMS,
   CUSTOM_MIN_TEAMS,
   currentRound,
@@ -43,8 +43,8 @@ const KINDS: { kind: CompKind; icon: string; name: string; desc: string; default
 const kindMeta = (kind: CompKind) => KINDS.find((k) => k.kind === kind)!;
 
 /** 실제 대회별 구단 목록. 여기 있는 종류(+나만의 리그)만 만들 수 있다 */
-const COMP_CLUBS: Partial<Record<CompKind, readonly string[]>> = { LALIGA: LALIGA_2026_CLUBS };
-const isReady = (kind: CompKind) => kind === 'CUSTOM' || !!COMP_CLUBS[kind];
+const COMP_CLUBS: Partial<Record<CompKind, readonly string[]>> = { EPL: EPL_2026_CLUBS, LALIGA: LALIGA_2026_CLUBS, UCL: UCL_2026_CLUBS };
+const isReady = (kind: CompKind) => kind === 'CUSTOM' || kind === 'WC' || !!COMP_CLUBS[kind];
 const isLeagueKind = (kind: CompKind) => kind !== 'UCL' && kind !== 'WC';
 
 const MIN_SQUAD = 16;
@@ -60,21 +60,28 @@ const lineupProblem = (t: Team) =>
 interface Candidate {
   name: string;
   flag: string;
-  players: RealPlayer[];
+  players: SquadPlayer[];
+  note?: string;
   /** 상위 11명 평균 OVR */
   ovr: number;
 }
 
 const playersOf = (club: string) => REAL_PLAYERS.filter((p) => p.club === club);
 
-function candidate(name: string, players: RealPlayer[]): Candidate {
+function squadCandidate(name: string, players: SquadPlayer[], flag: string, note?: string): Candidate {
   const top = players.map((p) => p.overall).sort((a, b) => b - a).slice(0, 11);
   return {
     name,
-    flag: LEAGUES.find((l) => l.id === players[0]?.league)?.flag ?? '',
+    flag,
+    note,
     players,
     ovr: top.length ? Math.round(top.reduce((a, b) => a + b, 0) / top.length) : 0,
   };
+}
+
+function candidate(name: string, players: RealPlayer[]): Candidate {
+  const league = LEAGUES.find((entry) => entry.id === players[0]?.league);
+  return squadCandidate(name, players, league?.flag ?? '', OTHER_CLUB_LEAGUES[name] ?? league?.name);
 }
 
 /** 나만의 리그에 넣을 수 있는 실제 구단 (선수 16명 이상, 강한 순) */
@@ -600,16 +607,31 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
   const [clubs, setClubs] = useState<string[]>([]);
   const [legs, setLegs] = useState<1 | 2>(1);
   const [failed, setFailed] = useState(false);
+  const [nationalTab, setNationalTab] = useState(false);
+  const [nationalPicks, setNationalPicks] = useState<string[]>([]);
+  const [nations, setNations] = useState<Candidate[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   const custom = kind === 'CUSTOM';
+  const showNations = kind === 'WC' || (custom && nationalTab);
+  useEffect(() => {
+    if (!showNations || nations) return;
+    let active = true;
+    setLoadError(false);
+    import('../data/nations/worldcup2026').then(({ NATIONS }) => {
+      if (active) setNations(NATIONS.map((nation) => squadCandidate(nation.name, nation.players, nation.flag, nation.group + '조')));
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [showNations, nations, attempt]);
   const pool = useMemo(
-    () => (kind === 'CUSTOM' ? allClubs() : (COMP_CLUBS[kind ?? 'LALIGA'] ?? []).map((c) => candidate(c, playersOf(c)))),
-    [kind],
+    () => showNations ? nations ?? [] : kind === 'CUSTOM' ? allClubs() : (COMP_CLUBS[kind ?? 'LALIGA'] ?? []).map((c) => candidate(c, playersOf(c))),
+    [kind, showNations, nations],
   );
   const shown = pool.filter((c) => c.name.includes(query.trim()));
   const subTeam = sub ? teams.find((t) => t.id === subId) : undefined;
   const myTeams = custom ? mine.map((id) => teams.find((t) => t.id === id)).filter((t): t is Team => !!t) : subTeam ? [subTeam] : [];
-  const count = custom ? mine.length + clubs.length : pool.length;
+  const count = custom ? mine.length + clubs.length + nationalPicks.length : pool.length;
   const full = count >= CUSTOM_MAX_TEAMS;
 
   const problems = myTeams.map(lineupProblem).filter((p): p is string => !!p);
@@ -636,10 +658,13 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
       let list: Team[];
       let myTeamIds: string[];
       if (custom) {
-        list = [...myTeams, ...clubs.map((c) => buildRealTeam(c, playersOf(c)))];
+        list = [...myTeams, ...clubs.map((c) => buildRealTeam(c, playersOf(c))), ...(nations ?? []).filter((n) => nationalPicks.includes(n.name)).map((n) => ({ ...buildRealTeam(n.name, n.players), emoji: n.flag }))];
         myTeamIds = myTeams.map((t) => t.id);
       } else {
-        list = clubTeams(COMP_CLUBS[kind]!);
+        list = pool.map((entry) => {
+          const team = buildRealTeam(entry.name, entry.players);
+          return kind === 'WC' ? { ...team, emoji: entry.flag } : team;
+        });
         const i = list.findIndex((t) => t.name === pick);
         if (subTeam) list[i] = subTeam;
         myTeamIds = [list[i].id];
@@ -668,7 +693,10 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
       <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="예: 아틀레티코" data-testid="league-search" />
     </label>
   );
-  const noResult = shown.length === 0 && <p className="muted center">조건에 맞는 팀이 없어요.</p>;
+  const noResult = showNations && !nations ? loadError
+    ? <div className="status status--error" role="alert">국가대표 명단을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요. <button onClick={() => setAttempt(attempt + 1)}>다시 시도</button></div>
+    : <p className="status status--busy" role="status">⚽ 국가대표 명단을 불러오는 중…</p>
+    : shown.length === 0 && <p className="muted center">조건에 맞는 팀이 없어요.</p>;
 
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="새 대회 만들기" onClick={onClose}>
@@ -716,7 +744,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
             )}
             {search}
             <ul className="market-list" data-testid="league-real-list">
-              {shown.map((c) => candidateRow(c, pick === c.name, () => setPick(c.name), false))}
+              {shown.map((c) => candidateRow(c, pick === c.name, () => setPick(c.name), false, c.note))}
             </ul>
             {noResult}
           </>
@@ -741,6 +769,11 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
                 <span key={c} className="league-chip on">
                   {c}
                   <button onClick={() => setClubs(toggle(clubs, c))} aria-label={`${c} 빼기`}>✕</button>
+                </span>
+              ))}
+              {nationalPicks.map((country) => (
+                <span key={country} className="league-chip on">{country}
+                  <button onClick={() => setNationalPicks(toggle(nationalPicks, country))} aria-label={country + ' 빼기'}>✕</button>
                 </span>
               ))}
             </div>
@@ -770,14 +803,14 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
 
             <h4 className="league-sub">실제 팀 추가</h4>
             <div className="seg" role="radiogroup" aria-label="실제 팀 종류">
-              <button role="radio" aria-checked="true" className="on">구단</button>
-              <button role="radio" aria-checked="false" disabled>국가대표 <small>준비 중</small></button>
+              {[false, true].map((national) => <button key={String(national)} role="radio" aria-checked={nationalTab === national} className={nationalTab === national ? 'on' : ''} onClick={() => { setNationalTab(national); setQuery(''); }}>{national ? '국가대표' : '구단'}</button>)}
             </div>
             {search}
             <ul className="market-list" data-testid="league-real-list">
               {shown.map((c) => {
-                const on = clubs.includes(c.name);
-                return candidateRow(c, on, () => setClubs(toggle(clubs, c.name)), full && !on);
+                const selected = nationalTab ? nationalPicks : clubs;
+                const change = nationalTab ? setNationalPicks : setClubs;
+                return candidateRow(c, selected.includes(c.name), () => change(toggle(selected, c.name)), full && !selected.includes(c.name));
               })}
             </ul>
             {noResult}

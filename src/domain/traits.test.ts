@@ -47,9 +47,8 @@ describe('선수 특성', () => {
     const [star] = toGamePlayers(REAL_PLAYERS.filter((p) => p.name === '우스만 뎀벨레'));
     expect(isMeasured(star)).toBe(true);
     expect(traitsOf(star).touches).toBe(TRAITS['우스만 뎀벨레'][0]);
-    expect(traitSource(star)).toBe('recalled');
-    // 이름을 바꾸면 근거를 알 수 없으니 가장 낮은 수준
-    expect(traitSource({ ...star, name: '내 선수' })).toBe('styled');
+    expect(traitSource(star)).toBe('searched');
+    expect(traitSource({ ...star, name: '내 선수' })).toBe('searched');
 
     const own: PlayerTraits = { touches: 1, chancesCreated: 2, aerialWon: 3, defensiveActions: 4, goals: 5, shotAttempts: 6 };
     expect(traitsOf({ ...star, traits: own })).toBe(own);
@@ -58,7 +57,7 @@ describe('선수 특성', () => {
   it('실측 선수는 500명 이상, 값은 0~100, 모두 실존 선수 명단에 있다', () => {
     const names = new Set(REAL_PLAYERS.map((p) => p.name));
     const entries = Object.entries(TRAITS);
-    expect(entries.length).toBeGreaterThanOrEqual(500);
+    expect(entries.filter(([, row]) => row[6] === 'searched').length).toBeGreaterThanOrEqual(500);
     for (const [name, row] of entries) {
       expect(row, name).toHaveLength(7);
       for (const v of row.slice(0, 6) as number[]) expect(v >= 0 && v <= 100, name).toBe(true);
@@ -88,9 +87,9 @@ describe('특성의 경기 반영 (오프라인 엔진)', () => {
       ...base,
       players: base.players.map((p) =>
         p.id === sharp.id
-          ? { ...p, name: sharpName, stats: fws[2].stats, traits: flat(hi) }
+          ? { ...p, name: sharpName, traitSource: TRAITS[sharpName][6], stats: fws[2].stats, traits: flat(hi) }
           : p.id === blunt.id
-            ? { ...p, name: bluntName, stats: fws[2].stats, traits: flat(lo) }
+            ? { ...p, name: bluntName, traitSource: TRAITS[bluntName][6], stats: fws[2].stats, traits: flat(lo) }
             : p,
       ),
     };

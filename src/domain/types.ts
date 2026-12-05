@@ -40,6 +40,7 @@ export interface Player {
   photo?: string;
   /** 특성 표 값 (실존 선수 데이터에서 뽑을 때만 붙인다. 없으면 traitsOf가 능력치로 추정) */
   traits?: PlayerTraits;
+  traitSource?: TraitSource;
 }
 
 /** 포메이션 위 한 자리 */

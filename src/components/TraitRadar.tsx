@@ -6,7 +6,7 @@ import type { Player, PlayerTraits, TraitSource } from '../domain/types';
 // compare가 있으면 점선 다각형을 겹쳐 그린다 (이적시장: 새 선수 vs 내보낼 선수)
 // ─────────────────────────────────────────────
 
-type TraitPlayer = Pick<Player, 'name' | 'stats' | 'position' | 'traits'>;
+type TraitPlayer = Pick<Player, 'name' | 'stats' | 'position' | 'traits' | 'traitSource'>;
 
 /** 12시부터 시계방향 */
 const AXES: [keyof PlayerTraits, string[]][] = [

@@ -25,7 +25,7 @@ describe('TraitRadar', () => {
   });
 
   it('기억 근사 선수는 "기록 참고"', () => {
-    const html = renderToString(<TraitRadar player={{ ...scanned, name: '엘링 홀란', traits: { touches: 8, chancesCreated: 35, aerialWon: 88, defensiveActions: 10, goals: 100, shotAttempts: 99 } }} />);
+    const html = renderToString(<TraitRadar player={{ ...scanned, name: '엘링 홀란', traitSource: 'recalled', traits: { touches: 8, chancesCreated: 35, aerialWon: 88, defensiveActions: 10, goals: 100, shotAttempts: 99 } }} />);
     expect(html).toContain('기록 참고');
     expect(html).toContain('출처 미확인');
     expect(html).toContain('trait-radar__badge--accent');

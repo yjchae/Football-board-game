@@ -1,4 +1,5 @@
 import { REAL_PLAYERS, type LeagueId, type RealPlayer } from '../data/realPlayers';
+import { TRAITS } from '../data/traits';
 import { measuredTraits, statsFromOverall } from './playerFactory';
 import type { Player, Role } from './types';
 
@@ -10,6 +11,7 @@ import type { Player, Role } from './types';
 // ─────────────────────────────────────────────
 
 export type SquadSize = 1 | 11 | 16;
+export type SquadPlayer = Pick<RealPlayer, 'name' | 'role' | 'position' | 'overall'>;
 
 /** 인원별 포지션 구성 */
 const QUOTA: Record<Exclude<SquadSize, 1>, Record<Role, number>> = {
@@ -83,7 +85,7 @@ function nextFreeNumber(role: Role, used: Set<number>): number {
 }
 
 /** 뽑은 실존 선수를 게임용 선수 카드로 바꾼다 (등번호는 팀에서 비어 있는 번호로) */
-export function toGamePlayers(drafted: RealPlayer[], usedNumbers: number[] = []): Omit<Player, 'id'>[] {
+export function toGamePlayers(drafted: SquadPlayer[], usedNumbers: number[] = []): Omit<Player, 'id'>[] {
   const used = new Set(usedNumbers);
   return drafted.map((p) => {
     const number = nextFreeNumber(p.role, used);
@@ -96,7 +98,7 @@ export function toGamePlayers(drafted: RealPlayer[], usedNumbers: number[] = [])
       position: p.position,
       overall: p.overall,
       stats: statsFromOverall(p.role, p.overall),
-      ...(traits && { traits }),
+      ...(traits && { traits, traitSource: TRAITS[p.name][6] }),
     };
   });
 }
