@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { clubCrest } from '../data/clubCrests';
 import { EPL_2026_CLUBS, LALIGA_2026_CLUBS, UCL_2026_CLUBS } from '../data/competitions';
 import { NATIONS } from '../data/nations/worldcup2026';
 import { REAL_PLAYERS } from '../data/realPlayers';
@@ -249,6 +250,11 @@ describe('대회 저장 개수', () => {
 });
 
 describe('대회 구단 데이터', () => {
+  it('공식 대회 참가 구단은 모두 엠블럼 주소가 있다', () => {
+    for (const club of [...EPL_2026_CLUBS, ...LALIGA_2026_CLUBS, ...UCL_2026_CLUBS]) {
+      expect(clubCrest(club), club).toMatch(/^https:\/\/images\.fotmob\.com\//);
+    }
+  });
   it('월드컵 48개국 12개 조와 768장의 대회 전용 카드', () => {
     expect(NATIONS).toHaveLength(48);
     expect(NATIONS.map((nation) => nation.group).join('')).toBe([...('ABCDEFGHIJKL')].map((group) => group.repeat(4)).join(''));

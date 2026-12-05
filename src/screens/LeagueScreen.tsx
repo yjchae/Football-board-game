@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { clubCrest } from '../data/clubCrests';
 import type { SquadPlayer } from '../domain/randomSquad';
 import { EPL_2026_CLUBS, LALIGA_2026_CLUBS, OTHER_CLUB_LEAGUES, UCL_2026_CLUBS } from '../data/competitions';
 import { LEAGUES, REAL_PLAYERS, type RealPlayer } from '../data/realPlayers';
@@ -272,12 +273,20 @@ function viewsOf(kind: CompKind): [View, string][] {
   return [['table', '순위표'], ['results', '경기 결과']];
 }
 
+function TeamBadge({ name, fallback }: { name?: string; fallback: string }) {
+  const [failed, setFailed] = useState<string>();
+  const src = name && clubCrest(name);
+  return src && failed !== src
+    ? <img className="league-crest" src={src} alt="" loading="lazy" onError={() => setFailed(src)} />
+    : <span aria-hidden="true">{fallback}</span>;
+}
+
 function TeamName({ run, team }: { run: LeagueRun; team?: Team }) {
   if (!team) return null;
   const mine = isMine(run, team.id);
   return (
     <span className={mine ? 'league-me' : undefined}>
-      {team.emoji} {team.name}
+      <TeamBadge name={team.id.startsWith('real-') ? team.name : undefined} fallback={team.emoji} /> {team.name}
       {mine && <span className="sr-only"> (내 팀)</span>}
     </span>
   );
@@ -326,7 +335,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
       <button className="btn btn--text btn--inline" onClick={onBack}>← 대회 목록</button>
       <h2 className="hero-title league-title">{meta.icon} {run.name}</h2>
       <p className="muted small">
-        내 팀 {me?.emoji} {me?.name} · {currentLabel(run)}
+        내 팀 <TeamName run={run} team={me} /> · {currentLabel(run)}
       </p>
 
       {deleted.map((id) => (
@@ -347,7 +356,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
         <>
           <div className="final" style={{ '--team': champ.color } as React.CSSProperties} data-testid="league-champion">
             <span className="final__tag">CHAMPION</span>
-            <h2>🏆 {champ.emoji} {champ.name}</h2>
+            <h2>🏆 <TeamName run={run} team={champ} /></h2>
             <p>{myResult(run)}</p>
           </div>
           <button className="btn btn--primary btn--block" onClick={onNew}>＋ 새 대회 만들기</button>
@@ -680,7 +689,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
       <button className={`market-row ${on ? 'on' : ''}`} aria-pressed={on} disabled={disabled || c.players.length < MIN_SQUAD} onClick={onClick}>
         <b>{c.ovr}</b>
         <span className="market-row__info">
-          <b>{c.flag} {c.name}</b>
+          <b><TeamBadge name={c.name} fallback={c.flag} /> {c.name}</b>
           <small>{c.players.length < MIN_SQUAD ? '선수 부족' : note ?? `선수 ${c.players.length}명`}</small>
         </span>
       </button>
@@ -767,7 +776,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
               ))}
               {clubs.map((c) => (
                 <span key={c} className="league-chip on">
-                  {c}
+                  <TeamBadge name={c} fallback="⚽" /> {c}
                   <button onClick={() => setClubs(toggle(clubs, c))} aria-label={`${c} 빼기`}>✕</button>
                 </span>
               ))}
@@ -839,7 +848,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
               <b>{kindMeta(kind).icon} {compName}</b>
               <span>참가 {count}팀</span>
               <span>
-                내 팀 {custom ? myTeams.map((t) => `${t.emoji} ${t.name}`).join(', ') : subTeam ? `${subTeam.emoji} ${subTeam.name} (${pick} 자리)` : pick}
+                내 팀 {custom ? myTeams.map((t) => `${t.emoji} ${t.name}`).join(', ') : subTeam ? `${subTeam.emoji} ${subTeam.name} (${pick} 자리)` : <><TeamBadge name={pick ?? undefined} fallback={pool.find((entry) => entry.name === pick)?.flag ?? ''} /> {pick}</>}
               </span>
               <span>내 최대 경기 수 {maxGames}</span>
             </div>
