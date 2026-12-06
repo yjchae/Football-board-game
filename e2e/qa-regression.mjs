@@ -99,7 +99,7 @@ await painter.close();
   await p.evaluate(() => { let i = 0; for (const size of [1e6, 1e5, 1e4, 1e3, 100]) { try { for (;;) localStorage.setItem('junk' + i++, 'x'.repeat(size)); } catch {} } });
   for (let n = 1; n <= 3; n++) {
     await p.getByText('카드 1장 찍어서').click();
-    await p.locator('input[type=file]').setInputFiles({ name: 'c.jpg', mimeType: 'image/jpeg', buffer: img });
+    await p.getByTestId('player-album').setInputFiles({ name: 'c.jpg', mimeType: 'image/jpeg', buffer: img });
     await p.getByPlaceholder('선수 이름').fill('사진선수' + n);
     await p.getByRole('button', { name: '저장' }).click();
   }

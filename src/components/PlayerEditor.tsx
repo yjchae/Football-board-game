@@ -42,7 +42,9 @@ export function PlayerEditor({ initial, onSave, onDelete, onClose }: Props) {
   const [draft, setDraft] = useState<Draft>(initial ?? EMPTY);
   const [scanImage, setScanImage] = useState<string | null>(null);
   const [status, setStatus] = useState<{ kind: 'idle' | 'busy' | 'ok' | 'error'; text?: string }>({ kind: 'idle' });
-  const fileRef = useRef<HTMLInputElement>(null);
+  // 카메라로 바로 찍기 / 앨범에서 고르기 — 입력을 두 개로 나눠야 휴대폰에서 둘 다 고를 수 있다
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const albumRef = useRef<HTMLInputElement>(null);
   const scanEnabled = canScanCards(settings);
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
@@ -88,19 +90,42 @@ export function PlayerEditor({ initial, onSave, onDelete, onClose }: Props) {
 
         {/* ── 1. 카드 사진 */}
         <section className="scan">
-          <button type="button" className="scan__photo" onClick={() => fileRef.current?.click()}>
-            {draft.photo ? <img src={draft.photo} alt="카드 사진" /> : <span>📸<br />카드 사진 찍기</span>}
-          </button>
+          <div className="scan__photo">
+            {draft.photo ? <img src={draft.photo} alt="카드 사진" /> : <span>📸<br />카드 사진</span>}
+          </div>
           <input
-            ref={fileRef}
+            ref={cameraRef}
             type="file"
             accept="image/*"
             capture="environment"
             hidden
-            onChange={(e) => handleFile(e.target.files?.[0])}
+            data-testid="player-camera"
+            onChange={(e) => {
+              handleFile(e.target.files?.[0]);
+              e.target.value = ''; // 같은 사진을 다시 골라도 동작하도록
+            }}
+          />
+          <input
+            ref={albumRef}
+            type="file"
+            accept="image/*"
+            hidden
+            data-testid="player-album"
+            onChange={(e) => {
+              handleFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
           />
           <div className="scan__info">
-            <p>실물 카드를 밝은 곳에서 정면으로 찍어 주세요.</p>
+            <div className="scan__pick">
+              <button type="button" className="btn btn--primary" onClick={() => cameraRef.current?.click()}>
+                📷 {draft.photo ? '다시 찍기' : '사진 찍기'}
+              </button>
+              <button type="button" className="btn btn--ghost" onClick={() => albumRef.current?.click()}>
+                🖼️ 앨범에서 선택
+              </button>
+            </div>
+            <p>실물 카드를 밝은 곳에서 정면으로 찍거나, 앨범에서 사진을 골라 주세요.</p>
             {scanEnabled ? (
               <button className="btn btn--ghost" disabled={!scanImage || status.kind === 'busy'} onClick={() => runScan()}>
                 🤖 AI로 다시 읽기
