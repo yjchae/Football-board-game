@@ -32,6 +32,9 @@ function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRe
         tx.oncomplete = () => resolve(req.result);
         tx.onerror = () => reject(tx.error ?? req.error);
         tx.onabort = () => reject(tx.error ?? new Error('저장이 취소됐어요'));
+        // 요청을 다 넣었으니 바로 확정 — 새로고침 직전 쓰기가 사라질 틈을 줄인다
+        // ponytail: 확정 전 페이지가 닫히는 극히 짧은 틈은 남음, 필요하면 localStorage에 리그 결과만 이중 기록
+        tx.commit?.();
       }),
   );
 }

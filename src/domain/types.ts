@@ -24,8 +24,8 @@ export interface PlayerTraits {
   shotAttempts: number; // 슛 시도
 }
 
-/** 특성 표(data/traits.ts) 한 행의 근거 수준: 웹 검색 확인 / 기억한 시즌 기록 / 포지션·스타일 근사 */
-export type TraitSource = 'searched' | 'recalled' | 'styled';
+/** 특성 값의 근거: 웹 검색 확인 / 기억한 시즌 기록 / 포지션·스타일 근사 (여기까지 특성 표 data/traits.ts) / 사용자가 직접 조정 */
+export type TraitSource = 'searched' | 'recalled' | 'styled' | 'manual';
 
 export interface Player {
   id: string;
@@ -38,7 +38,7 @@ export interface Player {
   stats: PlayerStats;
   /** 카드 사진 (압축된 dataURL) */
   photo?: string;
-  /** 특성 표 값 (실존 선수 데이터에서 뽑을 때만 붙인다. 없으면 traitsOf가 능력치로 추정) */
+  /** 특성 값 (실존 선수에서 뽑을 때 표 값, 직접 조정하면 그 값. 없으면 traitsOf가 능력치로 추정) */
   traits?: PlayerTraits;
   traitSource?: TraitSource;
 }

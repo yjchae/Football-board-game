@@ -78,6 +78,13 @@ function roleOfPosition(position: string): Role {
 
 const clampTrait = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
 
+/** 저장 전 특성 값을 0~100 정수로 (직접 조정한 값 검증) */
+export function clampTraits(traits: PlayerTraits): PlayerTraits {
+  const out = {} as PlayerTraits;
+  for (const k of TRAIT_KEYS) out[k] = clampTrait(traits[k]);
+  return out;
+}
+
 /** 능력치 + 세부 포지션 → 추정 특성 (0~100) */
 export function traitsFromStats(stats: PlayerStats, position: string): PlayerTraits {
   const raw = rawTraits(stats);

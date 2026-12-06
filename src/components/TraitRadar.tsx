@@ -9,7 +9,7 @@ import type { Player, PlayerTraits, TraitSource } from '../domain/types';
 type TraitPlayer = Pick<Player, 'name' | 'stats' | 'position' | 'traits' | 'traitSource'>;
 
 /** 12시부터 시계방향 */
-const AXES: [keyof PlayerTraits, string[]][] = [
+export const AXES: [keyof PlayerTraits, string[]][] = [
   ['touches', ['터치']],
   ['chancesCreated', ['기회 창출']],
   ['aerialWon', ['공중볼 경합', '성공']],
@@ -21,7 +21,7 @@ const C = 150;
 const R = 72;
 const LINE = 15;
 
-const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
+export const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
 const angle = (i: number) => ((-90 + 60 * i) * Math.PI) / 180;
 const at = (i: number, r: number) => [C + r * Math.cos(angle(i)), C + r * Math.sin(angle(i))];
 const polygon = (values: number[]) => values.map((v, i) => at(i, (R * v) / 100).join(',')).join(' ');
@@ -32,6 +32,7 @@ const SOURCE: Record<TraitSource | 'estimated', [string, string, string]> = {
   searched: ['기록 확인', 'ok', '공개 시즌 기록을 확인해 같은 포지션 대비로 환산한 값이에요.'],
   recalled: ['기록 참고', 'accent', '알려진 시즌 기록을 바탕으로 근사한 값이에요(출처 미확인).'],
   styled: ['추정', 'warn', '포지션과 플레이 스타일로 근사한 값이에요.'],
+  manual: ['직접 조정', 'accent', '직접 조정한 값이에요.'],
   estimated: ['추정', 'warn', '실제 기록이 없어 능력치와 포지션으로 추정한 값이에요.'],
 };
 
@@ -83,7 +84,7 @@ export function TraitRadar({ player, compare }: { player: TraitPlayer; compare?:
       </ul>
       <figcaption className="muted small">
         {source}{' '}
-        슛 시도가 높으면 슈팅 장면에, 기회 창출이 높으면 도움·패스·코너킥 장면에, 수비적 행동이 높으면 수비 장면에 더 자주 나와요. 기록 기반(확인·참고) 득점은 골 확률에도 반영돼요.
+        슛 시도가 높으면 슈팅 장면에, 기회 창출이 높으면 도움·패스·코너킥 장면에, 수비적 행동이 높으면 수비 장면에 더 자주 나와요. 기록 기반(확인·참고)이거나 직접 조정한 득점은 골 확률에도 반영돼요.
       </figcaption>
     </figure>
   );

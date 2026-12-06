@@ -81,12 +81,12 @@ function pickPlayer(ctx: SideContext, roles: Role[], rng: Rng, excludeId?: strin
 
 /**
  * 슈터의 득점 특성 → 골 확률 배율 (득점 50 = 1배, 0~100 → 0.85~1.15배).
- * 선수별 기록 근거가 있는 값('searched'·'recalled')만 반영한다.
+ * 선수별 기록 근거가 있는 값('searched'·'recalled')과 사용자가 직접 조정한 값('manual')만 반영한다.
  * 스타일 근사('styled')는 근거가 없고, 추정('estimated')은 능력치에서 나와 팀 전력(teamPower)에 이미 들어 있으므로 1배.
  */
 const finishing = (shooter: Player) => {
   const source = traitSource(shooter);
-  return source === 'searched' || source === 'recalled' ? 0.85 + (traitsOf(shooter).goals / 100) * 0.3 : 1;
+  return source === 'searched' || source === 'recalled' || source === 'manual' ? 0.85 + (traitsOf(shooter).goals / 100) * 0.3 : 1;
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));

@@ -163,6 +163,14 @@ export function LiveMatch({ matchId, home, away, onExit, onFinished }: LiveMatch
     onFinished?.(score);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.phase]);
+  // 대회 경기 중 새로고침·창 닫기 → 브라우저 기본 경고 (나가면 경기는 "경기 전"으로 남는다)
+  const leaving = !!onFinished && (state.phase === 'playing' || state.phase === 'timeout' || state.phase === 'halftime');
+  useEffect(() => {
+    if (!leaving) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [leaving]);
   const half = SEGMENTS[state.segIndex]?.half ?? 1;
 
   const phaseLabel = {

@@ -47,6 +47,8 @@ export interface LeagueRun {
   createdAt: string;
   /** 참가한 내 팀 id (store.teams의 id. 나만의 리그는 여러 개) */
   myTeamIds: string[];
+  /** 경기를 중계로 볼 팀 id (참가 팀 중 아무 팀. 없으면 myTeamIds). 나머지 경기는 빠른 결과로 */
+  watchTeamIds?: string[];
   /** 참가 팀 전체 복사본 (내 팀은 경기 기록 때마다 최신으로 갱신) */
   teams: Team[];
   fixtures: Fixture[];
@@ -334,10 +336,12 @@ export interface NewRunInput {
   /** 참가 팀 (월드컵은 4팀씩 조 순서대로, 챔스는 36팀) */
   teams: Team[];
   myTeamIds: string[];
+  /** 중계로 볼 팀 (없으면 내 팀) */
+  watchTeamIds?: string[];
   legs: 1 | 2;
 }
 
-export function createRun({ kind, name, teams, myTeamIds, legs }: NewRunInput, rng: Rng = Math.random): LeagueRun {
+export function createRun({ kind, name, teams, myTeamIds, watchTeamIds, legs }: NewRunInput, rng: Rng = Math.random): LeagueRun {
   const ids = teams.map((t) => t.id);
   if (new Set(ids).size !== ids.length) throw new Error('같은 팀이 두 번 들어 있어요');
   if (kind === 'CUSTOM' && (ids.length < CUSTOM_MIN_TEAMS || ids.length > CUSTOM_MAX_TEAMS))
@@ -352,6 +356,7 @@ export function createRun({ kind, name, teams, myTeamIds, legs }: NewRunInput, r
     name,
     createdAt: new Date().toISOString(),
     myTeamIds: myTeamIds.filter((id) => ids.includes(id)),
+    ...(watchTeamIds && { watchTeamIds: watchTeamIds.filter((id) => ids.includes(id)) }),
     teams: structuredClone(teams),
     fixtures,
     legs: cup ? 1 : legs,
@@ -385,12 +390,16 @@ export function stageName(run: LeagueRun): string {
   return run.kind === 'UCL' ? `리그 페이즈 ${round + 1}차전` : `리그 ${round + 1}라운드`;
 }
 
-const isMine = (run: LeagueRun, f: Fixture) => run.myTeamIds.includes(f.homeId) || run.myTeamIds.includes(f.awayId);
+/** 중계로 볼 팀 id (watchTeamIds가 없던 예전 대회는 내 팀) */
+export const watchIds = (run: LeagueRun) => run.watchTeamIds ?? run.myTeamIds;
 
-/** 이번 라운드에 남은 내 경기 (없으면 undefined → 쉬는 라운드·탈락·종료) */
-export function nextMyFixture(run: LeagueRun): Fixture | undefined {
+/** 중계로 볼 경기인지 (한 팀이라도 관전 팀이면) */
+export const isWatched = (run: LeagueRun, f: Fixture) => watchIds(run).includes(f.homeId) || watchIds(run).includes(f.awayId);
+
+/** 이번 라운드에 남은 중계 경기 (없으면 undefined → 관전 팀이 쉬는 라운드·탈락·종료) */
+export function nextWatchedFixture(run: LeagueRun): Fixture | undefined {
   const round = currentRound(run);
-  return run.fixtures.find((f) => f.round === round && !f.score && isMine(run, f));
+  return run.fixtures.find((f) => f.round === round && !f.score && isWatched(run, f));
 }
 
 /** 경기에 쓸 팀: 내 팀은 지금 store의 팀(이적 반영), 지워졌으면 대회 복사본 */
@@ -438,21 +447,21 @@ function advance(run: LeagueRun): LeagueRun {
   return { ...run, fixtures: [...run.fixtures, ...knockout(seeds, next)] };
 }
 
-/** 이번 라운드의 내 경기가 다 끝났으면 나머지 경기를 빠른 결과로 채우고 다음 단계로 */
-function finishRoundIfMineDone(run: LeagueRun, liveTeams: Team[], rng: Rng): LeagueRun {
-  if (nextMyFixture(run)) return run;
+/** 이번 라운드의 중계 경기가 다 끝났으면 나머지 경기(중계 안 하는 내 경기 포함)를 빠른 결과로 채우고 다음 단계로 */
+function finishRoundIfWatchedDone(run: LeagueRun, liveTeams: Team[], rng: Rng): LeagueRun {
+  if (nextWatchedFixture(run)) return run;
   return simulateRound(run, liveTeams, rng);
 }
 
 /**
- * 내 경기 결과 기록 (경기 화면 종료 점수). 그 라운드에 남은 내 경기가 없으면
+ * 중계 경기 결과 기록 (경기 화면 종료 점수). 그 라운드에 남은 중계 경기가 없으면
  * 같은 라운드 다른 경기를 빠른 결과로 채우고, 단계가 끝나면 다음 대진을 만든다.
  */
 export function recordFixture(run: LeagueRun, fixtureId: string, score: Score, liveTeams: Team[], pens?: Score, rng: Rng = Math.random): LeagueRun {
   const target = run.fixtures.find((f) => f.id === fixtureId);
   if (!target || target.score || target.round !== currentRound(run)) return run;
   const synced = syncMyTeams(run, liveTeams);
-  return finishRoundIfMineDone(scoreFixture(synced, fixtureId, score, pens, rng), liveTeams, rng);
+  return finishRoundIfWatchedDone(scoreFixture(synced, fixtureId, score, pens, rng), liveTeams, rng);
 }
 
 /** 이번 라운드 남은 경기(내 경기 포함)를 모두 빠른 결과로 → [결과만 보기]·쉬는 라운드 진행 */
@@ -470,15 +479,29 @@ export function simulateRound(run: LeagueRun, liveTeams: Team[], rng: Rng = Math
   return advance(next);
 }
 
-/** 진행 중 대회는 이만큼만 저장 */
-export const MAX_LEAGUES = 5;
+/** 중계 경기가 나오거나 대회가 끝날 때까지 라운드를 빠른 결과로 → [다음 중계 경기까지 진행] */
+export function simulateUntilWatched(run: LeagueRun, liveTeams: Team[], rng: Rng = Math.random): LeagueRun {
+  const progress = (r: LeagueRun) => r.fixtures.length + r.fixtures.filter((f) => f.score).length;
+  let next = run;
+  while (!isFinished(next) && !nextWatchedFixture(next)) {
+    const before = progress(next);
+    next = simulateRound(next, liveTeams, rng);
+    if (progress(next) === before) break; // 더 진행이 안 되면(팀을 못 찾는 경기 등) 멈춘다
+  }
+  return next;
+}
+
+/** 저장할 수 있는 대회 수 */
+export const MAX_LEAGUES = 10;
 
 /**
- * 새 대회를 만들면 지워질 대회 (자리가 남으면 undefined).
- * 끝난 대회 중 가장 오래된 것 → 없으면 가장 먼저 만든 대회.
+ * 새 대회를 만들면 지워질 대회: 끝난 대회 중 가장 오래된 것.
+ * 자리가 남으면 undefined. 가득 찼는데 끝난 대회가 없어도 undefined (진행 중 대회는 지우지 않는다 → isLeagueFull).
  */
 export function leagueToReplace(runs: LeagueRun[]): LeagueRun | undefined {
   if (runs.length < MAX_LEAGUES) return undefined;
-  const oldest = (list: LeagueRun[]) => [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-  return oldest(runs.filter(isFinished)) ?? oldest(runs);
+  return runs.filter(isFinished).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
 }
+
+/** 새 대회를 만들 수 없는지 (가득 찼고 지울 끝난 대회도 없음) */
+export const isLeagueFull = (runs: LeagueRun[]) => runs.length >= MAX_LEAGUES && !leagueToReplace(runs);

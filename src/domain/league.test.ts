@@ -12,14 +12,17 @@ import {
   currentRound,
   fixtureWinner,
   groupTables,
+  isLeagueFull,
+  isWatched,
   knockout,
   leagueToReplace,
   MAX_LEAGUES,
-  nextMyFixture,
+  nextWatchedFixture,
   recordFixture,
   roundRobin,
   shootout,
   simulateRound,
+  simulateUntilWatched,
   stageName,
   standings,
   swissLeaguePhase,
@@ -202,7 +205,7 @@ describe('내 경기 진행', () => {
     let run = createRun({ kind: 'CUSTOM', name: '우리 리그', teams: [mine, ...rest], myTeamIds: [mine.id, 'nope'], legs: 2 }, seededRng(4));
     expect(run.myTeamIds).toEqual([mine.id]);
     expect(run.fixtures).toHaveLength(30);
-    const my = nextMyFixture(run)!;
+    const my = nextWatchedFixture(run)!;
     expect([my.homeId, my.awayId]).toContain(mine.id);
     // 이적으로 바뀐 내 팀(이름 변경)이 대회 복사본에 반영된다
     const live = [{ ...mine, name: '이적 후 FC' }];
@@ -213,6 +216,59 @@ describe('내 경기 진행', () => {
     expect(stageName(run)).toBe('리그 2라운드');
     // 지난 라운드 경기는 다시 기록되지 않는다
     expect(recordFixture(run, my.id, { home: 0, away: 9 }, live)).toBe(run);
+  });
+
+  it('watchTeamIds 없는 예전 대회는 내 팀 경기만 중계, createRun은 참가 팀만 남긴다', () => {
+    const teams = fakeTeams(6);
+    const old = createRun({ kind: 'CUSTOM', name: 'x', teams, myTeamIds: ['t0'], legs: 1 });
+    expect('watchTeamIds' in old).toBe(false);
+    expect(old.fixtures.filter((f) => isWatched(old, f)).every((f) => [f.homeId, f.awayId].includes('t0'))).toBe(true);
+    expect(createRun({ kind: 'CUSTOM', name: 'x', teams, myTeamIds: ['t0'], watchTeamIds: ['t3', 'nope'], legs: 1 }).watchTeamIds).toEqual(['t3']);
+  });
+
+  it('관전 팀 경기만 중계: 내 팀 아닌 관전 팀 경기 기록 → 중계 안 하는 내 경기도 자동 결과', () => {
+    const teams = fakeTeams(6);
+    let run = createRun({ kind: 'CUSTOM', name: 'x', teams, myTeamIds: ['t0'], watchTeamIds: ['t3'], legs: 1 }, seededRng(1));
+    const watched = nextWatchedFixture(run)!;
+    expect([watched.homeId, watched.awayId]).toContain('t3');
+    run = recordFixture(run, watched.id, { home: 1, away: 1 }, teams);
+    expect(run.fixtures.filter((f) => f.round === 0).every((f) => f.score)).toBe(true);
+    expect(currentRound(run)).toBe(1);
+  });
+
+  it('관전 팀끼리 경기는 한 번만, 다 끝나면 라운드 자동 마감', () => {
+    const teams = fakeTeams(4);
+    let run = createRun({ kind: 'CUSTOM', name: 'x', teams, myTeamIds: ['t0'], watchTeamIds: teams.map((t) => t.id), legs: 1 }, seededRng(2));
+    // 4팀 전부 관전 → 라운드마다 2경기 중계
+    const first = nextWatchedFixture(run)!;
+    run = recordFixture(run, first.id, { home: 1, away: 0 }, teams);
+    const second = nextWatchedFixture(run)!;
+    expect(second.id).not.toBe(first.id);
+    expect(second.round).toBe(0);
+    run = recordFixture(run, second.id, { home: 0, away: 0 }, teams);
+    expect(currentRound(run)).toBe(1);
+    expect(run.fixtures.filter((f) => f.round === 0).every((f) => f.score)).toBe(true);
+  });
+
+  it('다음 중계 경기까지 진행: 관전 0개면 우승까지, 관전 팀 탈락해도 끝까지, 중계 경기가 있으면 그대로', () => {
+    const league = { ...createRun({ kind: 'CUSTOM', name: 'x', teams: fakeTeams(6), myTeamIds: ['t0'], legs: 2 }, seededRng(3)), watchTeamIds: [] };
+    expect(nextWatchedFixture(league)).toBeUndefined();
+    expect(champion(simulateUntilWatched(league, [], seededRng(3)))).toBeDefined();
+
+    const ucl = createRun({ kind: 'UCL', name: '챔스', teams: fakeTeams(36), myTeamIds: ['t0'], watchTeamIds: ['t5'], legs: 1 }, seededRng(4));
+    let run = simulateUntilWatched(ucl, []);
+    expect(run).toBe(ucl); // 1차전에 t5 경기가 있다
+    for (let guard = 0; !champion(run) && guard < 100; guard++) {
+      const f = nextWatchedFixture(run);
+      // t5는 매번 진다 → 리그 페이즈 탈락 후 나머지는 자동 진행
+      run = f ? recordFixture(run, f.id, f.homeId === 't5' ? { home: 0, away: 3 } : { home: 3, away: 0 }, []) : simulateUntilWatched(run, []);
+    }
+    expect(champion(run)).toBeDefined();
+    expect(run.fixtures.some((f) => f.stage === 'knockout' && isWatched(run, f))).toBe(false);
+
+    // 팀을 못 찾는 경기가 있어도 무한 반복 없이 멈춘다
+    const broken = { ...league, teams: [] };
+    expect(currentRound(simulateUntilWatched(broken, []))).toBe(0);
   });
 
   it('나만의 리그는 4~20팀, 내 팀 여러 개 가능', () => {
@@ -239,13 +295,16 @@ describe('대회 저장 개수', () => {
     legs: 1,
   });
 
-  it('자리가 남으면 지울 대회 없음, 가득 차면 끝난 대회 중 가장 오래된 것 → 없으면 가장 오래된 것', () => {
-    const runs = ['5', '1', '3', '2'].map((d) => at(`r${d}`, `2026-01-0${d}`, false));
+  it('자리가 남으면 지울 대회 없음, 가득 차면 끝난 대회 중 가장 오래된 것 → 없으면 지우지 않고 가득 참', () => {
+    const runs = Array.from({ length: MAX_LEAGUES - 1 }, (_, i) => at(`r${i + 1}`, `2026-01-${String(i + 1).padStart(2, '0')}`, false));
     expect(leagueToReplace(runs)).toBeUndefined();
-    const full = [...runs, at('r4', '2026-01-04', true)];
+    expect(isLeagueFull(runs)).toBe(false);
+    const full = [...runs, at('r99', '2026-02-01', true), at('r98', '2026-01-31', true)].slice(1);
     expect(full).toHaveLength(MAX_LEAGUES);
-    expect(leagueToReplace(full)!.id).toBe('r4');
-    expect(leagueToReplace(full.map((r) => ({ ...r, fixtures: [{ ...r.fixtures[0], score: undefined }] })))!.id).toBe('r1');
+    expect(leagueToReplace(full)!.id).toBe('r98');
+    const allOpen = full.map((r) => ({ ...r, fixtures: [{ ...r.fixtures[0], score: undefined }] }));
+    expect(leagueToReplace(allOpen)).toBeUndefined();
+    expect(isLeagueFull(allOpen)).toBe(true);
   });
 });
 
@@ -303,18 +362,33 @@ describe('대회 구단 데이터', () => {
 });
 
 describe('대회 저장 (store)', () => {
-  it('6번째를 만들면 가장 오래된 대회가 지워지고, 내 경기 기록이 저장된다', () => {
+  it('가득 차면 진행 중 대회는 지우지 않고 Error, 내 경기 기록·관전 팀·자동 진행이 저장된다', () => {
     const [mine, ...rest] = fakeTeams(4);
     useStore.setState({ teams: [mine], leagueRuns: [] });
     const store = () => useStore.getState();
-    const ids = Array.from({ length: 6 }, (_, i) =>
-      store().createLeague({ kind: 'CUSTOM', name: `리그${i}`, teams: [mine, ...rest], myTeamIds: [mine.id], legs: 1 }),
-    );
-    // 같은 밀리초에 만들어져도 순서대로 쌓이고 맨 앞(가장 먼저 만든 것)이 지워진다
-    expect(store().leagueRuns.map((r) => r.id)).toEqual(ids.slice(1));
+    const make = (i: number) => store().createLeague({ kind: 'CUSTOM', name: `리그${i}`, teams: [mine, ...rest], myTeamIds: [mine.id], legs: 1 });
+    const ids = Array.from({ length: MAX_LEAGUES }, (_, i) => make(i));
+    expect(() => make(99)).toThrow();
+    expect(store().leagueRuns.map((r) => r.id)).toEqual(ids);
+    store().simulateUntilWatched(ids[3]);
+    expect(currentRound(store().leagueRuns[3])).toBe(0); // 1라운드에 내 팀(관전) 경기가 있어 그대로
+    // 관전 팀을 비우고 끝까지 → 끝난 대회가 생기면 그것만 지운다
+    store().setWatchTeams(ids[3], ['nope']);
+    expect(store().leagueRuns[3].watchTeamIds).toEqual([]);
+    store().simulateUntilWatched(ids[3]);
+    expect(champion(store().leagueRuns[3])).toBeDefined();
+    const newId = make(100);
+    expect(store().leagueRuns.map((r) => r.id)).toEqual([...ids.filter((id) => id !== ids[3]), newId]);
     const run = store().leagueRuns[0];
-    const my = nextMyFixture(run)!;
+    const my = nextWatchedFixture(run)!;
+    // 직접 조정한 특성은 0~100 정수로 저장되고, 경기 기록 때 대회 복사본에도 반영된다
+    const p = mine.players[0];
+    const manual = { touches: 120, chancesCreated: -5, aerialWon: 33.6, defensiveActions: 50, goals: 99, shotAttempts: 0 };
+    store().updatePlayer(mine.id, { ...p, traits: manual, traitSource: 'manual' });
     store().recordFixture(run.id, my.id, { home: 3, away: 1 });
+    const copied = store().leagueRuns[0].teams.find((t) => t.id === mine.id)!.players.find((x) => x.id === p.id)!;
+    expect(copied.traits).toEqual({ ...manual, touches: 100, chancesCreated: 0, aerialWon: 34 });
+    expect(copied.traitSource).toBe('manual');
     expect(store().leagueRuns[0].fixtures.find((f) => f.id === my.id)!.score).toEqual({ home: 3, away: 1 });
     store().simulateRound(run.id);
     expect(currentRound(store().leagueRuns[0])).toBe(2);
@@ -322,13 +396,18 @@ describe('대회 저장 (store)', () => {
     expect(store().leagueRuns).toHaveLength(MAX_LEAGUES - 1);
   });
 
-  it('저장 데이터 불러올 때 v1·대회 종류·내 팀 있는 대회만, 최대 5개', () => {
+  it('저장 데이터 불러올 때 v1·대회 종류·내 팀 있는 대회만, 최대 MAX_LEAGUES개', () => {
     const merge = useStore.persist.getOptions().merge!;
     const good = createRun({ kind: 'CUSTOM', name: 'x', teams: fakeTeams(4), myTeamIds: ['t0'], legs: 1 });
     const bad = [{ ...good, v: 2 }, { ...good, kind: 'MLS' }, { ...good, myTeamIds: [] }, { ...good, myTeamIds: undefined }, null, 'x'];
-    const merged = merge({ leagueRuns: [good, ...bad, ...Array(5).fill(good)] }, useStore.getState()) as ReturnType<typeof useStore.getState>;
+    const merged = merge({ leagueRuns: [good, ...bad, ...Array(MAX_LEAGUES).fill(good)] }, useStore.getState()) as ReturnType<typeof useStore.getState>;
     expect(merged.leagueRuns).toHaveLength(MAX_LEAGUES);
     expect(merged.leagueRuns.every((r) => r.v === 1)).toBe(true);
+    // 관전 팀 형식이 틀리면 대회는 남기고 그 필드만 지운다 (→ 내 팀 중계)
+    const odd = [{ ...good, watchTeamIds: 3 }, { ...good, watchTeamIds: [1] }, { ...good, watchTeamIds: ['t1'] }];
+    const loaded = (merge({ leagueRuns: odd }, useStore.getState()) as ReturnType<typeof useStore.getState>).leagueRuns;
+    expect(loaded.map((r) => r.watchTeamIds)).toEqual([undefined, undefined, ['t1']]);
+    expect('watchTeamIds' in loaded[0]).toBe(false);
     expect((merge({ leagueRuns: 'broken' }, useStore.getState()) as ReturnType<typeof useStore.getState>).leagueRuns).toEqual([]);
   });
 });

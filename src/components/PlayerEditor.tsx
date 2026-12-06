@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { canScanCards, scanCard } from '../ai/engine';
 import { guessRole } from '../ai/parse';
-import type { Player, Role } from '../domain/types';
+import { traitsOf } from '../domain/playerFactory';
+import type { Player, PlayerTraits, Role } from '../domain/types';
 import { useStore } from '../store/useStore';
 import { dataUrlToBase64, resizeImage } from '../utils/image';
 import { STAT_LABELS } from './PlayerCard';
-import { TraitRadar } from './TraitRadar';
+import { AXES, clamp, TraitRadar } from './TraitRadar';
 
 // ─────────────────────────────────────────────
 // 선수 등록/수정 창
@@ -45,11 +46,25 @@ export function PlayerEditor({ initial, onSave, onDelete, onClose }: Props) {
   // 카메라로 바로 찍기 / 앨범에서 고르기 — 입력을 두 개로 나눠야 휴대폰에서 둘 다 고를 수 있다
   const cameraRef = useRef<HTMLInputElement>(null);
   const albumRef = useRef<HTMLInputElement>(null);
+  const firstTraitRef = useRef<HTMLInputElement>(null);
   const scanEnabled = canScanCards(settings);
 
   const patch = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
   const patchStat = (key: keyof Player['stats'], value: number) =>
     setDraft((d) => ({ ...d, stats: { ...d.stats, [key]: value } }));
+  // 특성: 처음 움직이면 지금 값 전체를 저장하고 '직접 조정'으로 (안 움직이면 traits는 그대로 → 능력치를 따라 추정)
+  const patchTrait = (key: keyof PlayerTraits, value: number) =>
+    setDraft((d) => ({ ...d, traits: { ...traitsOf(d), [key]: value }, traitSource: 'manual' }));
+  // 되돌리기: 열 때 값으로. 처음부터 직접 조정이었으면 두 필드를 지워 추정값으로
+  const initialManual = initial?.traitSource === 'manual';
+  const resetTraits = initialManual ? undefined : initial?.traits;
+  const resetSource = initialManual ? undefined : initial?.traitSource;
+  const traitsChanged = draft.traits !== resetTraits || draft.traitSource !== resetSource;
+  const traitValues = traitsOf(draft);
+  function resetTrait() {
+    setDraft((d) => ({ ...d, traits: resetTraits, traitSource: resetSource }));
+    firstTraitRef.current?.focus();
+  }
 
   async function handleFile(file: File | undefined) {
     if (!file) return;
@@ -86,7 +101,38 @@ export function PlayerEditor({ initial, onSave, onDelete, onClose }: Props) {
           <button className="icon-btn" onClick={onClose} aria-label="닫기">✕</button>
         </header>
 
-        {initial && <TraitRadar player={draft} />}
+        {initial && (
+          <>
+            <TraitRadar player={draft} />
+            <div className="trait-radar__head">
+              <span className="field-label">특성 직접 조정</span>
+              <span className="spacer" />
+              <button type="button" className="btn btn--ghost btn--inline" disabled={!traitsChanged} onClick={resetTrait} data-testid="trait-reset">
+                {initialManual ? '추정값으로 되돌리기' : '되돌리기'}
+              </button>
+            </div>
+            <div className="stat-sliders" data-testid="trait-sliders">
+              {AXES.map(([key, lines], i) => {
+                const value = clamp(traitValues[key]);
+                return (
+                  <label key={key} className="field">
+                    <span>{lines.join(' ')} <b>{value}%</b></span>
+                    <input
+                      ref={i === 0 ? firstTraitRef : undefined}
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={value}
+                      aria-valuetext={`${value}%`}
+                      onChange={(e) => patchTrait(key, Number(e.target.value))}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </>
+        )}
 
         {/* ── 1. 카드 사진 */}
         <section className="scan">

@@ -6,7 +6,7 @@ import { createLocalEngine, seededRng } from './localEngine';
 import { buildSideContext, createMatchSide, SEGMENTS } from './match';
 import { isMeasured, statsFromOverall, traitSource, traitsFromStats, traitsOf } from './playerFactory';
 import { toGamePlayers } from './randomSquad';
-import type { Player, PlayerTraits, Team } from './types';
+import type { Player, PlayerTraits, Team, TraitSource } from './types';
 
 // ─────────────────────────────────────────────
 // 선수 특성 6축: 추정·실측 우선순위, 실측 데이터 범위, 경기 엔진 반영
@@ -52,6 +52,10 @@ describe('선수 특성', () => {
 
     const own: PlayerTraits = { touches: 1, chancesCreated: 2, aerialWon: 3, defensiveActions: 4, goals: 5, shotAttempts: 6 };
     expect(traitsOf({ ...star, traits: own })).toBe(own);
+    // 직접 조정한 값: 그대로 쓰고 근거는 manual
+    const manual = { ...old, traits: own, traitSource: 'manual' as const };
+    expect(traitSource(manual)).toBe('manual');
+    expect(traitsOf(manual)).toBe(own);
   });
 
   it('실측 선수는 500명 이상, 값은 0~100, 모두 실존 선수 명단에 있다', () => {
@@ -79,7 +83,7 @@ describe('특성의 경기 반영 (오프라인 엔진)', () => {
   const namesOf = (source: string) => Object.keys(TRAITS).filter((n) => TRAITS[n][6] === source).slice(0, 2);
 
   /** 4-3-3 공격수 3명 중 둘에게 능력치는 같고 득점 특성만 다른 값(기본 95 vs 5)을 주고, 400경기 각자 골 수 */
-  async function goalsOfPair([sharpName, bluntName]: string[], [hi, lo] = [95, 5]): Promise<[number, number]> {
+  async function goalsOfPair([sharpName, bluntName]: string[], [hi, lo] = [95, 5], source?: TraitSource): Promise<[number, number]> {
     const [base, away] = createDemoTeams();
     const fws = base.players.filter((p) => p.role === 'FW').slice(0, 3);
     const [sharp, blunt] = [fws[0], fws[1]];
@@ -87,9 +91,9 @@ describe('특성의 경기 반영 (오프라인 엔진)', () => {
       ...base,
       players: base.players.map((p) =>
         p.id === sharp.id
-          ? { ...p, name: sharpName, traitSource: TRAITS[sharpName][6], stats: fws[2].stats, traits: flat(hi) }
+          ? { ...p, name: sharpName, traitSource: source ?? TRAITS[sharpName][6], stats: fws[2].stats, traits: flat(hi) }
           : p.id === blunt.id
-            ? { ...p, name: bluntName, traitSource: TRAITS[bluntName][6], stats: fws[2].stats, traits: flat(lo) }
+            ? { ...p, name: bluntName, traitSource: source ?? TRAITS[bluntName][6], stats: fws[2].stats, traits: flat(lo) }
             : p,
       ),
     };
@@ -113,6 +117,11 @@ describe('특성의 경기 반영 (오프라인 엔진)', () => {
 
   it('기록 근거(recalled)가 있는 득점 특성이 높은 공격수가 더 자주 득점한다 (시드 고정)', async () => {
     const [a, b] = await goalsOfPair(namesOf('recalled'));
+    expect(a).toBeGreaterThan(b * 1.15);
+  });
+
+  it('직접 조정(manual)한 득점 특성도 골 확률에 반영된다 (시드 고정)', async () => {
+    const [a, b] = await goalsOfPair(namesOf('styled'), [95, 5], 'manual');
     expect(a).toBeGreaterThan(b * 1.15);
   });
 

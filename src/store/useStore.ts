@@ -3,16 +3,19 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { FORMATIONS, autoLineup, changeFormation, emptyLineup, parseFormationId } from '../domain/formations';
 import {
   createRun,
+  isLeagueFull,
   leagueToReplace,
   MAX_LEAGUES,
   recordFixture,
   simulateRound,
+  simulateUntilWatched,
   type CompKind,
   type LeagueRun,
   type NewRunInput,
   type Score,
 } from '../domain/league';
 import { MAX_SQUAD, swapInTeam } from '../domain/market';
+import { clampTraits } from '../domain/playerFactory';
 import { lineupFromPhoto } from '../domain/positions';
 import type { AiSettings, Lineup, MatchRecord, Player, Point, Team } from '../domain/types';
 import { uid } from '../utils/id';
@@ -94,12 +97,16 @@ interface State {
   addMatchRecord(record: MatchRecord): void;
   clearHistory(): void;
 
-  /** 대회 만들기 → 새 대회 id. 가득 차 있으면 leagueToReplace가 고른 대회를 지운다. 규칙에 안 맞으면 Error */
+  /** 대회 만들기 → 새 대회 id. 가득 차 있으면 leagueToReplace가 고른 끝난 대회를 지운다. 지울 대회가 없거나 규칙에 안 맞으면 Error */
   createLeague(input: NewRunInput): string;
   /** 내 경기 결과 기록 (그 라운드 내 경기가 끝나면 나머지 자동 계산·다음 단계 대진) */
   recordFixture(runId: string, fixtureId: string, score: Score, pens?: Score): void;
   /** 이번 라운드 남은 경기를 모두 빠른 결과로 ([결과만 보기]·쉬는 라운드) */
   simulateRound(runId: string): void;
+  /** 중계 경기가 나오거나 대회가 끝날 때까지 빠른 결과로 진행 */
+  simulateUntilWatched(runId: string): void;
+  /** 중계로 볼 팀 바꾸기 (참가 팀만 남긴다. 빈 배열이면 모든 경기를 결과만) */
+  setWatchTeams(runId: string, teamIds: string[]): void;
   removeLeague(runId: string): void;
 }
 
@@ -107,6 +114,15 @@ const mapTeam = (teams: Team[], id: string, fn: (t: Team) => Team) => teams.map(
 const mapRun = (runs: LeagueRun[], id: string, fn: (r: LeagueRun) => LeagueRun) => runs.map((r) => (r.id === id ? fn(r) : r));
 
 const COMP_KINDS: readonly CompKind[] = ['EPL', 'LALIGA', 'UCL', 'WC', 'CUSTOM'];
+
+/** watchTeamIds 형식이 틀리면 그 필드만 지운다 (대회는 남기고 관전은 내 팀으로) */
+const fixWatchTeams = (run: LeagueRun): LeagueRun => {
+  const ids: unknown = run.watchTeamIds;
+  if (ids === undefined || (Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) return run;
+  const fixed = { ...run };
+  delete fixed.watchTeamIds;
+  return fixed;
+};
 
 /** 저장된 대회가 지금 형식(v1)인지 (화면이 내 팀 하나 이상을 전제로 하므로 myTeamIds도 확인) */
 const isLeagueRun = (r: unknown): r is LeagueRun => {
@@ -177,7 +193,7 @@ export const useStore = create<State>()(
         set((s) => ({
           teams: mapTeam(s.teams, teamId, (t) => ({
             ...t,
-            players: t.players.map((p) => (p.id === player.id ? player : p)),
+            players: t.players.map((p) => (p.id === player.id ? (player.traits ? { ...player, traits: clampTraits(player.traits) } : player) : p)),
           })),
         }));
       },
@@ -230,6 +246,7 @@ export const useStore = create<State>()(
       },
 
       createLeague(input) {
+        if (isLeagueFull(get().leagueRuns)) throw new Error('진행 중인 대회를 지워야 새로 만들 수 있어요');
         const run = createRun(input);
         set((s) => {
           const drop = leagueToReplace(s.leagueRuns);
@@ -242,6 +259,14 @@ export const useStore = create<State>()(
       },
       simulateRound(runId) {
         set((s) => ({ leagueRuns: mapRun(s.leagueRuns, runId, (r) => simulateRound(r, s.teams)) }));
+      },
+      simulateUntilWatched(runId) {
+        set((s) => ({ leagueRuns: mapRun(s.leagueRuns, runId, (r) => simulateUntilWatched(r, s.teams)) }));
+      },
+      setWatchTeams(runId, teamIds) {
+        set((s) => ({
+          leagueRuns: mapRun(s.leagueRuns, runId, (r) => ({ ...r, watchTeamIds: teamIds.filter((id) => r.teams.some((t) => t.id === id)) })),
+        }));
       },
       removeLeague(runId) {
         set((s) => ({ leagueRuns: s.leagueRuns.filter((r) => r.id !== runId) }));
@@ -261,7 +286,7 @@ export const useStore = create<State>()(
           customFormations: Array.isArray(p.customFormations)
             ? p.customFormations.filter((f) => typeof f === 'string' && parseFormationId(f)).slice(-MAX_CUSTOM_FORMATIONS)
             : [],
-          leagueRuns: Array.isArray(p.leagueRuns) ? p.leagueRuns.filter(isLeagueRun).slice(-MAX_LEAGUES) : [],
+          leagueRuns: Array.isArray(p.leagueRuns) ? p.leagueRuns.filter(isLeagueRun).map(fixWatchTeams).slice(-MAX_LEAGUES) : [],
         };
       },
     },

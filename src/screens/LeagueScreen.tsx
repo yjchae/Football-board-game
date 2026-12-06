@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { clubCrest } from '../data/clubCrests';
 import type { SquadPlayer } from '../domain/randomSquad';
 import { EPL_2026_CLUBS, LALIGA_2026_CLUBS, OTHER_CLUB_LEAGUES, UCL_2026_CLUBS } from '../data/competitions';
@@ -13,13 +13,15 @@ import {
   fixtureWinner,
   groupTables,
   isFinished,
+  isLeagueFull,
   leagueToReplace,
   MAX_LEAGUES,
-  nextMyFixture,
+  nextWatchedFixture,
   quickResult,
   resolveTeam,
   standings,
   thirdPlaceTable,
+  watchIds,
   type CompKind,
   type Fixture,
   type LeagueRun,
@@ -115,6 +117,7 @@ function currentLabel(run: LeagueRun): string {
 
 const teamOf = (run: LeagueRun, id: string) => run.teams.find((t) => t.id === id);
 const isMine = (run: LeagueRun, id: string) => run.myTeamIds.includes(id);
+const isWatching = (run: LeagueRun, id: string) => watchIds(run).includes(id);
 const plays = (f: Fixture, id: string) => f.homeId === id || f.awayId === id;
 
 /** 토너먼트 대회에서 탈락한 단계 이름 (아직 살아 있거나 리그전이면 undefined) */
@@ -162,7 +165,7 @@ interface Banner {
   others: number;
 }
 
-/** 방금 끝난 내 경기 → 직전 결과 배너 */
+/** 방금 끝난 중계 경기 → 직전 결과 배너 (내 팀 경기가 아니면 1인칭 없이 중립 문구) */
 function resultBanner(run: LeagueRun | undefined, fixtureId: string): Banner | null {
   const f = run?.fixtures.find((x) => x.id === fixtureId);
   if (!run || !f?.score) return null;
@@ -172,10 +175,21 @@ function resultBanner(run: LeagueRun | undefined, fixtureId: string): Banner | n
   const pens = f.pens ? ` (승부차기 ${f.pens.home}-${f.pens.away})` : '';
   const line = `${home?.name} ${f.score.home} : ${f.score.away} ${away?.name}${pens}`;
   const others = run.fixtures.filter((x) => x.round === f.round && x.id !== f.id && x.score).length;
+  // 토너먼트 라운드는 한꺼번에 만들어지므로 경기 1개인 라운드가 결승. 다음 대진은 라운드가 다 끝나야 생긴다
+  const size = run.fixtures.filter((x) => x.round === f.round).length;
+  const final = size === 1;
+  const next = run.fixtures.some((x) => x.round === f.round + 1)
+    ? roundLabel(run, f.round + 1)
+    : size === 2 ? '결승' : size % 2 === 0 ? `${size}강` : '다음 라운드';
+  if (!isMine(run, f.homeId) && !isMine(run, f.awayId)) {
+    if (f.stage !== 'knockout') return { tone: '', line, text: '경기 종료', others };
+    const winner = teamOf(run, fixtureWinner(f) ?? '')?.name;
+    const text = final ? `${winner} 우승` : `${f.pens ? '승부차기 끝에 ' : ''}${winner} ${next} 진출`;
+    return { tone: '', line, text, others };
+  }
   if (f.stage === 'knockout') {
     const won = fixtureWinner(f) === mine;
-    const next = run.fixtures.some((x) => x.round === f.round + 1) ? roundLabel(run, f.round + 1) : undefined;
-    const text = !won ? `${roundLabel(run, f.round)}에서 탈락했어요.` : !next ? '우승!' : f.pens ? `승부차기 끝에 ${next} 진출!` : `${next} 진출!`;
+    const text = !won ? `${roundLabel(run, f.round)}에서 탈락했어요.` : final ? '우승!' : f.pens ? `승부차기 끝에 ${next} 진출!` : `${next} 진출!`;
     return { tone: won ? 'ok' : 'error', line, text, others };
   }
   const diff = mine === f.homeId ? f.score.home - f.score.away : f.score.away - f.score.home;
@@ -214,8 +228,9 @@ export function LeagueScreen({ goTeams }: { goTeams(): void }) {
 
 function LeagueList({ runs, onOpen, onNew }: { runs: LeagueRun[]; onOpen(id: string): void; onNew(): void }) {
   const teams = useStore((s) => s.teams);
+  const full = isLeagueFull(runs);
   const newButton = (
-    <button className="btn btn--primary btn--block" onClick={onNew} data-testid="league-new">＋ 새 대회 만들기</button>
+    <button className="btn btn--primary btn--block" disabled={full} aria-describedby={full ? 'league-full' : undefined} onClick={onNew} data-testid="league-new">＋ 새 대회 만들기</button>
   );
 
   return (
@@ -234,23 +249,26 @@ function LeagueList({ runs, onOpen, onNew }: { runs: LeagueRun[]; onOpen(id: str
         <>
           <p className="muted small">저장된 대회 {runs.length}/{MAX_LEAGUES}</p>
           {newButton}
+          {full && <p className="status status--warn" id="league-full">진행 중인 대회가 {MAX_LEAGUES}개예요. 진행 중인 대회를 지워야 새로 만들 수 있어요.</p>}
           <ol className="league-list">
             {[...runs].reverse().map((run) => {
               const me = resolveTeam(run, run.myTeamIds[0], teams);
               const champ = champion(run);
               const created = new Date(run.createdAt);
+              const played = run.fixtures.filter((f) => f.score).length;
               return (
                 <li key={run.id}>
                   <button className="team-pill league-row" style={{ '--team': me?.color ?? '#555' } as React.CSSProperties} onClick={() => onOpen(run.id)}>
                     <span className="league-row__title">
                       <b>{kindMeta(run.kind).icon} {run.name}</b>
-                      {champ && <span className="badge">종료</span>}
+                      {champ ? <span className="badge">종료</span> : <span className="badge league-me">이어서 하기 <span aria-hidden="true">›</span></span>}
                     </span>
                     <small>
                       {champ
                         ? `🏆 우승 ${teamOf(run, champ)?.name ?? ''}`
                         : `${me?.emoji ?? ''} ${me?.name ?? ''} · ${currentLabel(run)} · ${statusOf(run, run.myTeamIds[0])}`}
                     </small>
+                    {!champ && <small className="muted">치른 경기 {played}{isLeagueKind(run.kind) && `/${run.fixtures.length}`}</small>}
                     <small className="muted">{created.getMonth() + 1}월 {created.getDate()}일 만듦</small>
                   </button>
                 </li>
@@ -288,6 +306,7 @@ function TeamName({ run, team }: { run: LeagueRun; team?: Team }) {
     <span className={mine ? 'league-me' : undefined}>
       <TeamBadge name={team.id.startsWith('real-') ? team.name : undefined} fallback={team.emoji} /> {team.name}
       {mine && <span className="sr-only"> (내 팀)</span>}
+      {isWatching(run, team.id) && <><span aria-hidden="true"> 📺</span><span className="sr-only"> (중계)</span></>}
     </span>
   );
 }
@@ -296,6 +315,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
   const teams = useStore((s) => s.teams);
   const recordFixture = useStore((s) => s.recordFixture);
   const simulateRound = useStore((s) => s.simulateRound);
+  const simulateUntilWatched = useStore((s) => s.simulateUntilWatched);
   const removeLeague = useStore((s) => s.removeLeague);
   const [playing, setPlaying] = useState<{ fixture: Fixture; home: Team; away: Team; key: number } | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -324,7 +344,18 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
 
   const meta = kindMeta(run.kind);
   const finished = isFinished(run);
-  const next = nextMyFixture(run);
+  const next = nextWatchedFixture(run);
+  const watching = watchIds(run);
+  const allOut = watching.length > 0 && watching.every((id) => eliminatedAt(run, id));
+  const noWatch = watching.length === 0 || allOut;
+
+  function skipToWatched() {
+    if (noWatch && !confirm('중계로 볼 경기가 없어 대회 끝까지 결과를 한 번에 정해요. 계속할까요?')) return;
+    setBanner(null);
+    simulateUntilWatched(run.id);
+    const latest = useStore.getState().leagueRuns.find((r) => r.id === run.id);
+    if (latest && !isFinished(latest)) setBanner({ tone: '', line: `⏭ ${currentLabel(latest)}까지 결과가 나왔어요.`, text: '', others: 0 });
+  }
   const me = resolveTeam(run, run.myTeamIds[0], teams);
   // 'real-'은 실제 팀(대회 복사본만 있음) → 지워진 내 팀이 아니다
   const deleted = run.myTeamIds.filter((id) => !id.startsWith('real-') && !teams.some((t) => t.id === id));
@@ -345,7 +376,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
       {banner && (
         <div className={`status league-banner ${banner.tone && `status--${banner.tone}`}`} role="status">
           <span>
-            <b>{banner.line}</b> {banner.text}
+            <b>{banner.line}</b>{banner.text && ` ${banner.text}`}
             {banner.others > 0 && <><br />같은 라운드 다른 경기 {banner.others}개 결과도 나왔어요.</>}
           </span>
           <button className="icon-btn" onClick={() => setBanner(null)} aria-label="닫기">✕</button>
@@ -379,15 +410,22 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
       {!finished && !next && (
         <div className="panel">
           <p>
-            {me && run.myTeamIds.every((id) => eliminatedAt(run, id))
-              ? `${me.name}은 ${eliminatedAt(run, run.myTeamIds[0])}에서 탈락했어요.`
-              : '이번 라운드에는 내 경기가 없어요.'}
+            {watching.length === 0
+              ? '중계로 볼 팀이 없어요. 모든 경기 결과가 자동으로 나와요.'
+              : allOut
+                ? '중계로 볼 팀이 모두 탈락했어요.'
+                : '이번 라운드에는 중계할 경기가 없어요.'}
           </p>
           <button className="btn btn--ghost btn--block" onClick={() => { setBanner(null); simulateRound(run.id); }} data-testid="league-skip">
             ⏩ 다음 라운드 결과 보기
           </button>
+          <button className="btn btn--ghost btn--block league-gap" onClick={skipToWatched} data-testid="league-skip-to-watch">
+            {noWatch ? '⏭ 대회 끝까지 결과 보기' : '⏭ 다음 중계 경기까지 진행'}
+          </button>
         </div>
       )}
+
+      {!finished && <WatchPanel run={run} />}
 
       <div className="seg league-tabs" role="tablist" aria-label="보기">
         {views.map(([id, label]) => (
@@ -444,7 +482,7 @@ function NextMatchCard({ run, fixture, goTeams, onPlay, onQuick }: {
 
   return (
     <div className="panel" data-testid="league-next">
-      <p className="muted small">다음 내 경기 · {fixtureLabel(run, fixture)}</p>
+      <p className="muted small">다음 중계 경기 · {fixtureLabel(run, fixture)}</p>
       <p className="league-vs">
         <TeamName run={run} team={home} /> <b>VS</b> <TeamName run={run} team={away} />
       </p>
@@ -460,8 +498,79 @@ function NextMatchCard({ run, fixture, goTeams, onPlay, onQuick }: {
       <button className="btn btn--ghost btn--block league-gap" onClick={() => onQuick(home, away)} data-testid="league-quick">
         ⏩ 결과만 보기
       </button>
-      <p className="muted small">같은 라운드의 다른 경기는 내 경기가 끝나면 자동으로 결과가 나와요.</p>
+      <p className="muted small">중계하지 않는 경기는 자동으로 결과가 나와요.</p>
     </div>
+  );
+}
+
+/** 중계로 볼 팀 고르기 (내 팀 먼저, 순서 고정, 누르면 바로 저장) */
+function WatchPanel({ run }: { run: LeagueRun }) {
+  const setWatchTeams = useStore((s) => s.setWatchTeams);
+  const [query, setQuery] = useState('');
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusChip = useRef<number | null>(null);
+  const ids = watchIds(run);
+  const order = [...run.myTeamIds, ...run.teams.map((t) => t.id).filter((id) => !isMine(run, id))];
+  const chosen = order.filter((id) => ids.includes(id));
+  const shown = order.filter((id) => teamOf(run, id)?.name.includes(query.trim()));
+  const nameOf = (id: string) => teamOf(run, id)?.name ?? '';
+  const summary = chosen.length === 0 ? '없음' : chosen.length === 1 ? nameOf(chosen[0]) : `${nameOf(chosen[0])} 외 ${chosen.length - 1}팀`;
+  const badge = (id: string) => {
+    const team = teamOf(run, id);
+    return <TeamBadge name={id.startsWith('real-') ? team?.name : undefined} fallback={team?.emoji ?? ''} />;
+  };
+
+  // 칩을 뺀 뒤 포커스: 다음 칩 → 없으면 검색 입력
+  useEffect(() => {
+    if (focusChip.current === null) return;
+    const next = chipsRef.current?.querySelectorAll('button')[focusChip.current];
+    (next ?? searchRef.current)?.focus();
+    focusChip.current = null;
+  });
+
+  return (
+    <details className="panel" data-testid="league-watch">
+      <summary>📺 중계로 볼 팀 · {summary}</summary>
+      <p className="muted small">고른 팀의 경기만 중계해요. 나머지 경기는 자동으로 결과가 나와요.</p>
+      <div className="league-chips" ref={chipsRef}>
+        {chosen.map((id, i) => (
+          <span key={id} className="league-chip on">
+            {badge(id)} {nameOf(id)}
+            <button
+              onClick={() => {
+                focusChip.current = i;
+                setWatchTeams(run.id, ids.filter((x) => x !== id));
+              }}
+              aria-label={`${nameOf(id)} 빼기`}
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+      </div>
+      <label className="field">
+        <span>팀 검색</span>
+        <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="예: 아스널" data-testid="league-watch-search" />
+      </label>
+      <ul className="market-list">
+        {shown.map((id) => {
+          const on = ids.includes(id);
+          return (
+            <li key={id}>
+              <button className={`market-row ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => setWatchTeams(run.id, on ? ids.filter((x) => x !== id) : [...ids, id])}>
+                <span className="league-kind__icon" aria-hidden="true">{badge(id)}</span>
+                <span className="market-row__info">
+                  <b>{nameOf(id)}</b>
+                  <small>{isMine(run, id) && '내 팀 · '}{statusOf(run, id)}</small>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {shown.length === 0 && <p className="muted center">조건에 맞는 팀이 없어요.</p>}
+    </details>
   );
 }
 
@@ -651,6 +760,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
   const compName = custom ? name.trim() : kind ? kindMeta(kind).defaultName : '';
   const maxGames = !kind ? 0 : isLeagueKind(kind) ? legs * (count - 1) : kind === 'UCL' ? 12 : 8;
   const drop = leagueToReplace(runs);
+  const leagueFull = isLeagueFull(runs);
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   function chooseKind(k: CompKind) {
@@ -662,7 +772,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
 
   function create() {
     if (!kind) return;
-    if (drop && !confirm(`대회는 5개까지 저장돼요. ‘${drop.name}’ 대회를 지우고 새 대회를 시작할까요?`)) return;
+    if (drop && !confirm(`끝난 대회 중 가장 오래된 ‘${drop.name}’ 대회를 지우고 새 대회를 시작할까요?`)) return;
     try {
       let list: Team[];
       let myTeamIds: string[];
@@ -852,7 +962,8 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
               </span>
               <span>내 최대 경기 수 {maxGames}</span>
             </div>
-            {drop && <p className="status status--warn">저장된 대회가 5개라서, 시작하면 ‘{drop.name}’ 대회가 지워져요.</p>}
+            {drop && <p className="status status--warn">저장된 대회가 {MAX_LEAGUES}개라서, 시작하면 끝난 대회 ‘{drop.name}’ 대회가 지워져요.</p>}
+            {leagueFull && <p className="status status--warn" id="league-full-modal">진행 중인 대회가 {MAX_LEAGUES}개예요. 진행 중인 대회를 지워야 새로 만들 수 있어요.</p>}
             {failed && <p className="status status--error" role="alert">대회를 만들지 못했어요. 다시 시도해 주세요.</p>}
           </>
         )}
@@ -872,7 +983,7 @@ function NewLeagueModal({ onClose, onCreated }: { onClose(): void; onCreated(id:
             {step === 2 ? (
               <button className="btn btn--primary" disabled={!canNext} onClick={() => setStep(3)} data-testid="league-next-step">다음</button>
             ) : (
-              <button className="btn btn--primary" onClick={create} data-testid="league-create">🏆 대회 시작</button>
+              <button className="btn btn--primary" disabled={leagueFull} aria-describedby={leagueFull ? 'league-full-modal' : undefined} onClick={create} data-testid="league-create">🏆 대회 시작</button>
             )}
           </footer>
         )}
