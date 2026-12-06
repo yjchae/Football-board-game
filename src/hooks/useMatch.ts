@@ -320,14 +320,16 @@ const HOLD_POLL_MS = 200;
 /**
  * @param isBusy 음성 해설처럼 "아직 말하는 중"인지 알려 주는 함수.
  *               true인 동안은 다음 장면 공개를 미룬다 (최대 MAX_HOLD_MS).
+ * @param initial 저장된 경기를 이어 할 때의 첫 상태 (마운트 때만 쓰인다. 지난 이벤트 소리 재생 방지)
  */
 export function useMatch(
   teams: { home: Team; away: Team },
   engine: MatchEngine,
   playbackMs: number,
   isBusy: () => boolean = () => false,
+  initial?: MatchState,
 ) {
-  const [state, dispatch] = useReducer(reducer, teams, init);
+  const [state, dispatch] = useReducer(reducer, teams, (t) => initial ?? init(t));
   const requested = useRef<number | null>(null);
   const prefetch = useRef<Prefetch | null>(null);
   const busyRef = useRef(isBusy);

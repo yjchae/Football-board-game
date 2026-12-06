@@ -27,9 +27,12 @@ import {
   type LeagueRun,
   type StandingRow,
 } from '../domain/league';
+import { scoreOf } from '../domain/match';
 import type { Team } from '../domain/types';
+import type { MatchState } from '../hooks/useMatch';
+import { clearMatch, loadMatch, type SavedMatch } from '../store/matchSave';
 import { useStore } from '../store/useStore';
-import { LiveMatch } from './MatchScreen';
+import { confirmOverwrite, LiveMatch, resumeProps, savedProgress } from './MatchScreen';
 
 // ─────────────────────────────────────────────
 // 🏆 리그 탭: 대회 목록 → 새 대회 만들기(모달) → 대회 화면(다음 내 경기·순위표·토너먼트·결과)
@@ -317,7 +320,26 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
   const simulateRound = useStore((s) => s.simulateRound);
   const simulateUntilWatched = useStore((s) => s.simulateUntilWatched);
   const removeLeague = useStore((s) => s.removeLeague);
-  const [playing, setPlaying] = useState<{ fixture: Fixture; home: Team; away: Team; key: number } | null>(null);
+  const [playing, setPlaying] = useState<{ fixture: Fixture; home: Team; away: Team; key: number; initial?: MatchState } | null>(null);
+  const [saved, setSaved] = useState<SavedMatch | null>(null);
+
+  // 이 대회 경기 저장본만 본다. 그 경기 결과가 이미 났으면(결과만 보기·라운드 진행) 저장본을 버린다
+  useEffect(() => {
+    if (playing) return;
+    let alive = true;
+    void loadMatch().then((s) => {
+      const ctx = s?.context;
+      if (ctx?.kind !== 'league' || ctx.runId !== run.id) s = null;
+      else if (run.fixtures.find((f) => f.id === ctx.fixtureId)?.score) {
+        void clearMatch();
+        s = null;
+      }
+      if (alive) setSaved(s);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [playing, run]);
   const [banner, setBanner] = useState<Banner | null>(null);
   const views = viewsOf(run.kind);
   const [view, setView] = useState<View>(() => (run.fixtures.some((f) => f.stage === 'knockout') ? 'bracket' : views[0][0]));
@@ -330,9 +352,11 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
     return (
       <LiveMatch
         key={playing.key}
-        matchId={`m-${playing.key}`}
+        matchKey={playing.key}
         home={playing.home}
         away={playing.away}
+        initial={playing.initial}
+        saveContext={{ kind: 'league', runId: run.id, fixtureId: playing.fixture.id }}
         onExit={() => setPlaying(null)}
         onFinished={(score) => {
           recordFixture(run.id, playing.fixture.id, score);
@@ -360,6 +384,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
   // 'real-'은 실제 팀(대회 복사본만 있음) → 지워진 내 팀이 아니다
   const deleted = run.myTeamIds.filter((id) => !id.startsWith('real-') && !teams.some((t) => t.id === id));
   const champ = finished ? teamOf(run, champion(run)!) : undefined;
+  const resumable = saved?.context.kind === 'league' && saved.context.fixtureId === next?.id ? saved : null;
 
   return (
     <div className="league" data-testid="league-run">
@@ -399,8 +424,13 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
           run={run}
           fixture={next}
           goTeams={goTeams}
-          onPlay={(home, away) => setPlaying({ fixture: next, home, away, key: Date.now() })}
+          saved={resumable}
+          onResume={() => resumable && setPlaying({ fixture: next, ...resumeProps(resumable) })}
+          onPlay={async (home, away) => {
+            if (await confirmOverwrite()) setPlaying({ fixture: next, home, away, key: Date.now() });
+          }}
           onQuick={(home, away) => {
+            if (resumable && !confirm('이어 하던 경기가 지워지고 결과가 바로 정해져요. 계속할까요?')) return;
             recordFixture(run.id, next.id, quickResult(home, away));
             showResult(next.id);
           }}
@@ -458,6 +488,7 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
         onClick={() => {
           if (!confirm(`‘${run.name}’ 대회를 지울까요? 경기 결과와 순위가 모두 사라지고 되돌릴 수 없어요.`)) return;
           removeLeague(run.id);
+          if (saved) void clearMatch(); // saved는 이 대회 저장본만 담는다
           onBack();
         }}
       >
@@ -467,10 +498,13 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
   );
 }
 
-function NextMatchCard({ run, fixture, goTeams, onPlay, onQuick }: {
+function NextMatchCard({ run, fixture, goTeams, saved, onResume, onPlay, onQuick }: {
   run: LeagueRun;
   fixture: Fixture;
   goTeams(): void;
+  /** 이 경기의 중간 저장본 (있으면 이어하기 버튼) */
+  saved: SavedMatch | null;
+  onResume(): void;
   onPlay(home: Team, away: Team): void;
   onQuick(home: Team, away: Team): void;
 }) {
@@ -492,8 +526,18 @@ function NextMatchCard({ run, fixture, goTeams, onPlay, onQuick }: {
           <button className="btn btn--ghost btn--block" onClick={goTeams}>팀 관리로 가기</button>
         </>
       )}
-      <button className="btn btn--primary btn--block league-gap" disabled={problems.length > 0} onClick={() => onPlay(home, away)} data-testid="league-play">
-        ⚽ 경기 시작
+      {saved && (
+        <button className="btn btn--primary btn--block league-gap" onClick={onResume} data-testid="league-resume">
+          ▶ 이어하기 · {savedProgress(saved)} {scoreOf(saved.state.events).home}:{scoreOf(saved.state.events).away}
+        </button>
+      )}
+      <button
+        className={`btn ${saved ? 'btn--ghost' : 'btn--primary'} btn--block league-gap`}
+        disabled={problems.length > 0}
+        onClick={() => onPlay(home, away)}
+        data-testid="league-play"
+      >
+        {saved ? '⚽ 처음부터 다시 시작' : '⚽ 경기 시작'}
       </button>
       <button className="btn btn--ghost btn--block league-gap" onClick={() => onQuick(home, away)} data-testid="league-quick">
         ⏩ 결과만 보기
