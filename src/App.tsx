@@ -35,6 +35,8 @@ function useSaveWarning(): [string | null, () => void] {
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('teams');
+  // 바꾸면 경기 화면을 새로 그린다 = 숨겨진 채 진행 중인 일반 경기를 버린다
+  const [matchEpoch, setMatchEpoch] = useState(0);
   const settings = useStore((s) => s.settings);
   const hydrated = useHydrated();
   const [saveWarning, dismissSaveWarning] = useSaveWarning();
@@ -73,8 +75,11 @@ export default function App() {
         )}
         <InstallGuide variant="banner" />
         {screen === 'teams' && <TeamsScreen />}
-        {screen === 'match' && <MatchScreen goTeams={() => setScreen('teams')} />}
-        {screen === 'league' && <LeagueScreen goTeams={() => setScreen('teams')} />}
+        {/* 경기 화면은 다른 탭에서도 숨긴 채 유지해 진행 중인 경기가 멈추지 않는다 (래퍼에 클래스가 없어야 hidden이 CSS에 안 덮인다) */}
+        <div hidden={screen !== 'match'}>
+          <MatchScreen key={matchEpoch} active={screen === 'match'} goTeams={() => setScreen('teams')} />
+        </div>
+        {screen === 'league' && <LeagueScreen goTeams={() => setScreen('teams')} endLiveMatch={() => setMatchEpoch((n) => n + 1)} />}
         {screen === 'settings' && <SettingsScreen />}
       </main>
     </div>

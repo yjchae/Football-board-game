@@ -50,14 +50,15 @@ export const resumeProps = (saved: SavedMatch) => ({
 
 type Playing = { home: Team; away: Team; key: number; initial?: MatchState };
 
-export function MatchScreen({ goTeams }: { goTeams(): void }) {
+/** active: 경기 탭이 보이는 중인가 (다른 탭에서는 숨긴 채 경기가 계속 진행된다) */
+export function MatchScreen({ goTeams, active }: { goTeams(): void; active: boolean }) {
   const teams = useStore((s) => s.teams);
   const [match, setMatch] = useState<Playing | null>(null);
   const [saved, setSaved] = useState<SavedMatch | null>(null);
 
-  // 준비 화면에 올 때마다 저장본을 다시 읽는다. 대회가 지워진 리그 저장본은 버린다
+  // 준비 화면에 올 때마다(다른 탭에서 돌아올 때 포함) 저장본을 다시 읽는다. 대회가 지워진 리그 저장본은 버린다
   useEffect(() => {
-    if (match) return;
+    if (match || !active) return;
     let alive = true;
     void loadMatch().then((s) => {
       const ctx = s?.context;
@@ -70,7 +71,7 @@ export function MatchScreen({ goTeams }: { goTeams(): void }) {
     return () => {
       alive = false;
     };
-  }, [match]);
+  }, [match, active]);
 
   if (match) {
     return (
@@ -81,10 +82,13 @@ export function MatchScreen({ goTeams }: { goTeams(): void }) {
         away={match.away}
         initial={match.initial}
         saveContext={{ kind: 'match' }}
+        active={active}
         onExit={() => setMatch(null)}
       />
     );
   }
+  // 준비 화면은 유지할 게 없다 → 예전처럼 탭에 올 때마다 새로 그린다 (팀 선택 기본값을 최신 팀 목록으로)
+  if (!active) return null;
   return (
     <MatchSetup
       teams={teams}
@@ -219,9 +223,11 @@ interface LiveMatchProps {
   onExit(): void;
   /** 대회 경기: 종료 점수를 한 번 받는다 (나가기면 호출 안 됨) */
   onFinished?(score: { home: number; away: number }): void;
+  /** 화면에 보이는 중인가 (숨김 중에는 진행만 하고 소리·가로 레이아웃은 끈다). 기본 true */
+  active?: boolean;
 }
 
-export function LiveMatch({ matchKey, home, away, initial, saveContext, onExit, onFinished }: LiveMatchProps) {
+export function LiveMatch({ matchKey, home, away, initial, saveContext, onExit, onFinished, active = true }: LiveMatchProps) {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
   const addMatchRecord = useStore((s) => s.addMatchRecord);
@@ -236,7 +242,7 @@ export function LiveMatch({ matchKey, home, away, initial, saveContext, onExit, 
     { home, away },
     engine,
     settings.playbackMs,
-    narrationBusy(settings.voice),
+    narrationBusy(settings.voice && active),
     initial,
   );
   const sides = { home: state.home, away: state.away };
@@ -248,15 +254,15 @@ export function LiveMatch({ matchKey, home, away, initial, saveContext, onExit, 
   useEffect(() => releaseSfx, []);
   // 경기 중에만 가로 화면용 압축 레이아웃(body.is-playing)을 켠다
   useEffect(() => {
-    document.body.classList.toggle('is-playing', state.phase === 'playing');
+    document.body.classList.toggle('is-playing', active && state.phase === 'playing');
     return () => document.body.classList.remove('is-playing');
-  }, [state.phase]);
+  }, [state.phase, active]);
   useMatchAudio({
     events: state.events,
     homeName: home.name,
     awayName: away.name,
-    sfx: settings.sfx,
-    voice: settings.voice,
+    sfx: settings.sfx && active,
+    voice: settings.voice && active,
     voiceLang: settings.voiceLang,
     voiceKey: settings.aiVoice ? settings.geminiKey : null,
   });

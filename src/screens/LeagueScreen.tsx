@@ -201,7 +201,8 @@ function resultBanner(run: LeagueRun | undefined, fixtureId: string): Banner | n
 
 // ─────────────── 화면 ───────────────
 
-export function LeagueScreen({ goTeams }: { goTeams(): void }) {
+/** endLiveMatch: 경기 탭에 숨겨진 채 진행 중인 일반 경기를 버린다 (저장 슬롯을 리그 경기와 같이 쓰므로) */
+export function LeagueScreen({ goTeams, endLiveMatch }: { goTeams(): void; endLiveMatch(): void }) {
   const runs = useStore((s) => s.leagueRuns);
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -210,7 +211,7 @@ export function LeagueScreen({ goTeams }: { goTeams(): void }) {
   return (
     <>
       {run ? (
-        <LeagueRunView key={run.id} run={run} goTeams={goTeams} onBack={() => setOpenId(null)} onNew={() => setCreating(true)} />
+        <LeagueRunView key={run.id} run={run} goTeams={goTeams} endLiveMatch={endLiveMatch} onBack={() => setOpenId(null)} onNew={() => setCreating(true)} />
       ) : (
         <LeagueList runs={runs} onOpen={setOpenId} onNew={() => setCreating(true)} />
       )}
@@ -314,7 +315,7 @@ function TeamName({ run, team }: { run: LeagueRun; team?: Team }) {
   );
 }
 
-function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeams(): void; onBack(): void; onNew(): void }) {
+function LeagueRunView({ run, goTeams, endLiveMatch, onBack, onNew }: { run: LeagueRun; goTeams(): void; endLiveMatch(): void; onBack(): void; onNew(): void }) {
   const teams = useStore((s) => s.teams);
   const recordFixture = useStore((s) => s.recordFixture);
   const simulateRound = useStore((s) => s.simulateRound);
@@ -427,7 +428,10 @@ function LeagueRunView({ run, goTeams, onBack, onNew }: { run: LeagueRun; goTeam
           saved={resumable}
           onResume={() => resumable && setPlaying({ fixture: next, ...resumeProps(resumable) })}
           onPlay={async (home, away) => {
-            if (await confirmOverwrite()) setPlaying({ fixture: next, home, away, key: Date.now() });
+            // 진행 중인 일반 경기도 저장본이 있으므로 이 확인으로 알린다 → 확인하면 그 경기를 버린다
+            if (!(await confirmOverwrite())) return;
+            endLiveMatch();
+            setPlaying({ fixture: next, home, away, key: Date.now() });
           }}
           onQuick={(home, away) => {
             if (resumable && !confirm('이어 하던 경기가 지워지고 결과가 바로 정해져요. 계속할까요?')) return;
